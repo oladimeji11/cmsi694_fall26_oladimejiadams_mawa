@@ -2,11 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import '../models/ai_briefing.dart';
 import '../models/earthquake.dart';
+import '../models/source_fact.dart';
 import '../models/user_profile.dart';
 import '../models/weather_alert.dart';
 import '../models/weather_info.dart';
 import '../services/auth_service.dart';
-import '../services/briefing_prompt_builder.dart';
+import '../services/grounded_briefing_service.dart';
 import '../services/earthquake_service.dart';
 import '../services/llm_service.dart';
 import '../services/location_service.dart';
@@ -43,6 +44,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   late final WeatherService _weatherService;
   late final EarthquakeService _earthquakeService;
   late final LlmService _llmService;
+  late final GroundedBriefingService _briefingService;
 
   bool _isPermanentlyDenied = false;
   String? _geocodedAddress;
@@ -70,6 +72,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _weatherService = widget.weatherService ?? WeatherService();
     _earthquakeService = widget.earthquakeService ?? EarthquakeService();
     _llmService = widget.llmService ?? LlmService();
+    _briefingService = GroundedBriefingService(_llmService);
 
     // Register lifecycle observer to listen for app resume events
     WidgetsBinding.instance.addObserver(this);
@@ -101,32 +104,33 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     });
 
     try {
-      final prompt = BriefingPromptBuilder.buildPrompt(
+      final facts = SourceFactSet.from(
         weather: _weatherInfo,
         alerts: _activeAlerts,
         earthquakes: _earthquakes,
       );
 
-      final result = await _llmService.sendTestPrompt(prompt: prompt);
+      // Generate, check against the source data, retry once, or fall back to
+      // the plain item list.
+      final result = await _briefingService.generate(facts);
+      for (final issue in result.allIssues) {
+        debugPrint('MAWA Briefing grounding check: $issue');
+      }
 
       if (mounted) {
-        if (result.isSuccess) {
-          setState(() {
-            _aiBriefing = AiBriefing(
-              text: result.text,
-              activeModel: result.activeModel,
-              timestamp: DateTime.now(),
-              locationDisplay: _geocodedAddress ??
-                  '${widget.userProfile.city}, ${widget.userProfile.state}',
-            );
-            _isBriefingLoading = false;
-          });
-        } else {
-          setState(() {
-            _briefingError = result.text;
-            _isBriefingLoading = false;
-          });
-        }
+        setState(() {
+          _aiBriefing = AiBriefing(
+            sentences: result.sentences,
+            facts: result.facts,
+            isFallback: result.isFallback,
+            fallbackReason: result.fallbackReason,
+            activeModel: result.activeModel,
+            timestamp: DateTime.now(),
+            locationDisplay: _geocodedAddress ??
+                '${widget.userProfile.city}, ${widget.userProfile.state}',
+          );
+          _isBriefingLoading = false;
+        });
       }
     } catch (_) {
       if (mounted) {
@@ -399,6 +403,88 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
+  /// AI text that passed the grounding check, with source chips after each sentence.
+  Widget _buildVerifiedBriefing(AiBriefing briefing) {
+    final bodyStyle =
+        Theme.of(context).textTheme.bodyMedium?.copyWith(height: 1.45);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final s in briefing.sentences)
+          Padding(
+            padding: EdgeInsets.only(top: s.isHeader ? 10.0 : 2.0, bottom: 2.0),
+            child: s.isHeader
+                ? Text(s.text, style: bodyStyle?.copyWith(fontWeight: FontWeight.bold))
+                : Text.rich(
+                    TextSpan(
+                      style: bodyStyle,
+                      children: [
+                        TextSpan(text: s.text),
+                        for (final source in s.sources) ...[
+                          const TextSpan(text: ' '),
+                          WidgetSpan(
+                            alignment: PlaceholderAlignment.middle,
+                            child: _buildSourceChip(source),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+          ),
+        const SizedBox(height: 8),
+        Text(
+          'Sources: ${briefing.facts.sourceLabels.join(' · ')}',
+          style: Theme.of(context)
+              .textTheme
+              .bodySmall
+              ?.copyWith(color: Colors.grey.shade700),
+        ),
+      ],
+    );
+  }
+
+  /// Plain item list shown when the AI text could not be verified.
+  Widget _buildBriefingFallbackList(AiBriefing briefing) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          briefing.fallbackReason ??
+              "We couldn't verify the AI summary, so here is the data itself.",
+          style: Theme.of(context)
+              .textTheme
+              .bodySmall
+              ?.copyWith(color: Colors.grey.shade700),
+        ),
+        const SizedBox(height: 8),
+        if (briefing.facts.isEmpty)
+          const Text('No hazards or weather data reported.')
+        else
+          for (final fact in briefing.facts.facts)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4.0),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('•  '),
+                  Expanded(child: Text(fact.displayText)),
+                  const SizedBox(width: 8),
+                  _buildSourceChip(fact.sourceLabel),
+                ],
+              ),
+            ),
+      ],
+    );
+  }
+
+  Widget _buildSourceChip(String source) {
+    return _buildBadge(
+      source,
+      backgroundColor: const Color(0xFFE6F0FB),
+      textColor: Theme.of(context).colorScheme.primary,
+    );
+  }
+
   Widget _buildRingBadge(String ringTag) {
     Color bg;
     Color text;
@@ -635,23 +721,26 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           borderRadius: BorderRadius.circular(10.0),
                           border: Border.all(color: const Color(0xFFCFE3F7)),
                         ),
-                        child: Text(
-                          _aiBriefing!.text,
-                          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                                height: 1.45,
-                              ),
-                        ),
+                        child: _aiBriefing!.isFallback
+                            ? _buildBriefingFallbackList(_aiBriefing!)
+                            : _buildVerifiedBriefing(_aiBriefing!),
                       ),
                       const SizedBox(height: 12),
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           Flexible(
-                            child: _buildBadge(
-                              'Generated by: ${_aiBriefing!.activeModel}',
-                              backgroundColor: const Color(0xFFE6F0FB),
-                              textColor: Theme.of(context).colorScheme.primary,
-                            ),
+                            child: _aiBriefing!.isFallback
+                                ? _buildBadge(
+                                    'Source data only',
+                                    backgroundColor: const Color(0xFFFFF3E0),
+                                    textColor: const Color(0xFFE65100),
+                                  )
+                                : _buildBadge(
+                                    'Verified against source data · ${_aiBriefing!.activeModel}',
+                                    backgroundColor: const Color(0xFFE8F5E9),
+                                    textColor: const Color(0xFF2E7D32),
+                                  ),
                           ),
                           const SizedBox(width: 8),
                           Text(

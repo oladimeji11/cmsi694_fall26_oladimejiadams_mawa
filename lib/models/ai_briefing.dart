@@ -1,14 +1,30 @@
-/// Represents a plain-language AI environmental safety briefing generated for a resident.
+import '../services/briefing_verifier.dart';
+import 'source_fact.dart';
+
+/// A plain-language environmental safety briefing for a resident.
+///
+/// When [isFallback] is false, [sentences] holds AI text that passed the
+/// grounding check, each with its sources. When [isFallback] is true, the AI
+/// text could not be verified and the app shows the plain [facts] list instead.
 class AiBriefing {
-  final String text;
+  final List<VerifiedSentence> sentences;
+  final SourceFactSet facts;
+  final bool isFallback;
+  final String? fallbackReason;
   final String activeModel;
   final DateTime timestamp;
   final String locationDisplay;
 
   const AiBriefing({
-    required this.text,
+    required this.sentences,
+    required this.facts,
+    required this.isFallback,
+    this.fallbackReason,
     required this.activeModel,
     required this.timestamp,
     required this.locationDisplay,
   });
+
+  /// Plain text of the verified AI sentences.
+  String get text => sentences.map((s) => s.text).join(' ');
 }

@@ -51,12 +51,18 @@ flutter run --dart-define=OPENROUTER_API_KEY=sk-or-v1-your-actual-api-key-here
 * **NWS Active Weather Alerts**: Displays active hazard warnings tagged with **"City-wide"** and **"for your information"** badges, or reassures users with *"No active alerts for your area"*.
 * **USGS Earthquakes by Ring**: Queries seismic events within 50 km (last 7 days, magnitude ≥ 2.5), calculates geodesic distance in km, sorts quakes closest-first, and tags them by closeness ring (**`Here`** ≤2.5 km, **`Nearby`** ≤15 km, **`City-wide`** >15 km).
 * **AI Model Connection Test Screen**: Developer test screen (`LlmTestScreen`) verifying connection to `google/gemma-4-31b:free` via OpenRouter.
+* **Briefing Grounded in Verified Data**: The AI briefing may use only tagged NWS/USGS facts. An on-device check verifies every magnitude, distance, time and alert name, removes sentences that name places or news stories not in the data, and regenerates once on failure. After two failed checks the app shows the plain item list. Every item shows its source (USGS, NWS or news outlet). Results for five sample data sets are in [`docs/grounding_check_results.md`](docs/grounding_check_results.md).
 
 ---
 
 ## 🧪 Running Automated Tests
 
-Run the full automated unit and widget test suite (40+ passing tests):
+Run the full automated unit and widget test suite (80+ passing tests):
 ```bash
 flutter test
+```
+
+Run the live grounding evaluation (sends the five sample data sets to OpenRouter and writes `docs/grounding_check_live_results.md`):
+```bash
+flutter test test/live_grounding_eval_test.dart --dart-define=OPENROUTER_API_KEY=sk-or-v1-your-key
 ```
