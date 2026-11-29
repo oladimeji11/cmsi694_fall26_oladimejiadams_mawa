@@ -74,6 +74,33 @@ void main() {
       expect(result.text, isNot(contains('Pasadena')));
     });
 
+    test('a one-word place at the start of a sentence is removed', () {
+      final result = verifier.verify(
+          'It is 74°F and Sunny. [W1] Malibu, CA had a small quake too.', sample2.facts);
+      expect(result.removed.single.reason, contains('Malibu'));
+    });
+
+    test('ordinary words at the start of a sentence are not treated as places', () {
+      final result = verifier.verify(
+          'Fortunately, it is 74°F and Sunny. [W1] Rain is not expected today.', sample2.facts);
+      expect(result.passed, true);
+      expect(result.issues, isEmpty);
+    });
+
+    test('an earthquake count written in words must match the data', () {
+      expect(verifier.verify('One earthquake was recorded nearby. [Q1]', sample2.facts).passed,
+          true);
+      final wrong = verifier.verify('Two earthquakes were recorded nearby. [Q1]', sample2.facts);
+      expect(wrong.passed, false);
+      expect(wrong.fatalIssues.single.reason, contains('1 earthquake'));
+    });
+
+    test('an alert count written in words must match the data', () {
+      final wrong = verifier.verify('Three warnings are active in the county. [A1]', sample2.facts);
+      expect(wrong.passed, false);
+      expect(wrong.fatalIssues.single.reason, contains('1 alert'));
+    });
+
     test('a sentence about a news story is removed', () {
       final result = verifier.verify(
           'It is 74°F and Sunny. [W1] Local news reported a power outage downtown.',

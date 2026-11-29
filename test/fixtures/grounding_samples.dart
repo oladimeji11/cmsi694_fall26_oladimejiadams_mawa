@@ -91,6 +91,12 @@ There is nothing to report at your location.
 A small earthquake shook Santa Monica early this morning.''',
       ),
       SampleOutput(
+        label: 'made-up place at start of sentence',
+        expectPass: true,
+        expectRemoved: 1,
+        text: '''It is 68°F and Clear. [W1] Malibu felt light shaking this morning.''',
+      ),
+      SampleOutput(
         label: 'wrong temperature',
         expectPass: false,
         expectFatal: 1,
@@ -195,6 +201,19 @@ A magnitude 4.0 earthquake was recorded 32.7 km away, 10 km N of Malibu, CA, at 
         text: '''Good morning. It is 65°F and Partly Cloudy. [W1]
 🌆 Across Your City (for your information)
 A magnitude 4.0 earthquake was recorded 32.7 km away. [Q4]''',
+      ),
+      SampleOutput(
+        label: 'wrong earthquake count in words',
+        expectPass: false,
+        expectFatal: 1,
+        text: '''It is 65°F. [W1]
+🌆 Across Your City (for your information)
+Two earthquakes were recorded across the city overnight. [Q3]''',
+      ),
+      SampleOutput(
+        label: 'correct earthquake counts in words (allowed)',
+        expectPass: true,
+        text: '''Three earthquakes were recorded in total, with one earthquake at your location. [Q1, Q2, Q3]''',
       ),
       SampleOutput(
         label: 'rounded numbers (allowed)',

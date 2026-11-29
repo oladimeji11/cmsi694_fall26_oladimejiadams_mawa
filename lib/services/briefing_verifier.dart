@@ -92,6 +92,16 @@ class BriefingVerifier {
   static final _capitalWord = RegExp(r"\b(?:[A-Z][a-z][A-Za-z'’-]*|[A-Z]{2,})\b");
   static final _inlineHeader = RegExp(
       r'^(.*?(?:At Your Location|In Your Nearby Area|Across Your City(?: \(for your information\))?))\s*[:\-–—]\s*(.+)$');
+  static final _placeAfterWord = RegExp(
+      r'^(?:,\s*[A-Z]{2}\b|\s+(?:felt|experienced|saw|shook|residents|area|county|neighborhood)\b)');
+  static final _count = RegExp(
+      r'\b(no|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+'
+      r'(?:[a-z-]+\s+){0,2}?(earthquakes?|quakes?|tremors?|alerts?|warnings?|advisories|advisory|watch(?:es)?)\b',
+      caseSensitive: false);
+  static const Map<String, int> _countWords = {
+    'no': 0, 'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6,
+    'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10, 'eleven': 11, 'twelve': 12,
+  };
   static final _newsWords = RegExp(
       r'\b(news|according to|headlines?|journalists?|reporters?|media reports?|press release|reported by|outlets? reported)\b',
       caseSensitive: false);
@@ -165,6 +175,13 @@ class BriefingVerifier {
       final numberProblem = _checkNumbers(display, facts);
       if (numberProblem != null) {
         issues.add(GroundingIssue(sentence: display, reason: numberProblem, fatal: true));
+        continue;
+      }
+
+      // 2b. Counts written as words ("two earthquakes") must match the data.
+      final countProblem = _checkCounts(display, facts);
+      if (countProblem != null) {
+        issues.add(GroundingIssue(sentence: display, reason: countProblem, fatal: true));
         continue;
       }
 
@@ -300,6 +317,31 @@ class BriefingVerifier {
     return null;
   }
 
+  /// Earthquake counts must equal the total or one ring's count (e.g. "two
+  /// earthquakes nearby"). Alert counts must equal the number of alerts; zero
+  /// is always allowed for alerts because they never fall in the Here or
+  /// Nearby rings.
+  String? _checkCounts(String s, SourceFactSet facts) {
+    final quakes = facts.facts.where((f) => f.kind == FactKind.earthquake).toList();
+    final quakeCounts = {
+      quakes.length,
+      for (final ring in const ['Here', 'Nearby', 'City-wide'])
+        quakes.where((q) => q.ringTag == ring).length,
+    };
+    final alertCount = facts.facts.where((f) => f.kind == FactKind.alert).length;
+    for (final m in _count.allMatches(s)) {
+      final n = _countWords[m.group(1)!.toLowerCase()]!;
+      final noun = m.group(2)!.toLowerCase();
+      final isQuake = RegExp(r'quake|tremor').hasMatch(noun);
+      final ok = isQuake ? quakeCounts.contains(n) : (n == 0 || n == alertCount);
+      if (!ok) {
+        return 'says "${m.group(0)}", but the data has '
+            '${isQuake ? '${quakes.length} earthquake(s)' : '$alertCount alert(s)'}';
+      }
+    }
+    return null;
+  }
+
   /// True when [written] equals some allowed value rounded to the precision written.
   bool _matchesAny(String written, Set<double> allowed) {
     final value = double.parse(written);
@@ -324,8 +366,9 @@ class BriefingVerifier {
   }
 
   /// Returns the first capitalized word that is not in the data. The first
-  /// word of a sentence is only checked when it starts a multi-word name
-  /// (e.g. "Santa Monica"), since ordinary sentences start with a capital.
+  /// word of a sentence (or after a colon) is only checked when it starts a
+  /// multi-word name ("Santa Monica") or is followed by place wording
+  /// ("Malibu, CA", "Malibu felt ..."), since ordinary sentences start with a capital.
   String? _findUnknownName(String s, Set<String> names) {
     final matches = _capitalWord.allMatches(s).toList();
     // Positions where a capital letter is normal: the first word, and the
@@ -344,7 +387,10 @@ class BriefingVerifier {
       if (starts.contains(m.start)) {
         final next = i + 1 < matches.length ? matches[i + 1] : null;
         final startsName = next != null && s.substring(m.end, next.start).trim().isEmpty;
-        if (!startsName) continue;
+        // A single word at the start is a place when what follows says so:
+        // "Malibu, CA ...", "Malibu felt shaking", "Malibu residents ...".
+        final placeContext = _placeAfterWord.hasMatch(s.substring(m.end));
+        if (!startsName && !placeContext) continue;
       }
       return m.group(0);
     }
