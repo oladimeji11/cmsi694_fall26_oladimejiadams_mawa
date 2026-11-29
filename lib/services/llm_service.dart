@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
@@ -72,7 +73,7 @@ class LlmService {
 
       final response = await _client
           .post(url, headers: headers, body: body)
-          .timeout(const Duration(seconds: 15));
+          .timeout(const Duration(seconds: 35));
 
       if (response.statusCode == 200) {
         final jsonMap = json.decode(response.body) as Map<String, dynamic>;
@@ -120,6 +121,12 @@ class LlmService {
           isSuccess: false,
         );
       }
+    } on TimeoutException catch (_) {
+      return LlmResult(
+        text: 'AI response timed out. Tap Refresh Briefing to try again.',
+        activeModel: modelToUse,
+        isSuccess: false,
+      );
     } on SocketException catch (_) {
       return LlmResult(
         text: 'Network connection offline or unreachable.',
