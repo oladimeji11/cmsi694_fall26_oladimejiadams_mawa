@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
+import '../models/ai_briefing.dart';
 import '../models/earthquake.dart';
 import '../models/user_profile.dart';
 import '../models/weather_alert.dart';
 import '../models/weather_info.dart';
 import '../services/auth_service.dart';
+import '../services/briefing_prompt_builder.dart';
 import '../services/earthquake_service.dart';
 import '../services/llm_service.dart';
 import '../services/location_service.dart';
@@ -12,8 +14,8 @@ import '../services/weather_service.dart';
 import 'llm_test_screen.dart';
 import 'login_screen.dart';
 
-/// The Home landing screen dashboard displaying user greeting, current weather metrics,
-/// active weather alerts, recent earthquakes grouped by ring distance, account profile details, and AI model developer test navigation.
+/// The Home landing screen dashboard displaying user greeting, AI daily safety briefing card,
+/// current weather metrics, active weather alerts, recent earthquakes, and account profile details.
 class HomeScreen extends StatefulWidget {
   final UserProfile userProfile;
   final AuthService authService;
@@ -57,6 +59,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _isEarthquakesLoading = false;
   String? _earthquakesError;
 
+  AiBriefing? _aiBriefing;
+  bool _isBriefingLoading = false;
+  String? _briefingError;
+
   @override
   void initState() {
     super.initState();
@@ -68,7 +74,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // Register lifecycle observer to listen for app resume events
     WidgetsBinding.instance.addObserver(this);
 
-    // Trigger location permission check, weather, alerts, and earthquake fetch after the first frame renders
+    // Trigger location permission check and environmental data fetches
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _checkAndRequestLocationPermission();
     });
@@ -85,6 +91,51 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // Re-check location permission when returning from System Settings to the app foreground
     if (state == AppLifecycleState.resumed) {
       _checkAndRequestLocationPermission();
+    }
+  }
+
+  Future<void> _generateAiBriefing() async {
+    setState(() {
+      _isBriefingLoading = true;
+      _briefingError = null;
+    });
+
+    try {
+      final prompt = BriefingPromptBuilder.buildPrompt(
+        weather: _weatherInfo,
+        alerts: _activeAlerts,
+        earthquakes: _earthquakes,
+      );
+
+      final result = await _llmService.sendTestPrompt(prompt: prompt);
+
+      if (mounted) {
+        if (result.isSuccess) {
+          setState(() {
+            _aiBriefing = AiBriefing(
+              text: result.text,
+              activeModel: result.activeModel,
+              timestamp: DateTime.now(),
+              locationDisplay: _geocodedAddress ??
+                  '${widget.userProfile.city}, ${widget.userProfile.state}',
+            );
+            _isBriefingLoading = false;
+          });
+        } else {
+          setState(() {
+            _briefingError = result.text;
+            _isBriefingLoading = false;
+          });
+        }
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _briefingError =
+              'AI Briefing unavailable. Raw environmental data displayed below.';
+          _isBriefingLoading = false;
+        });
+      }
     }
   }
 
@@ -166,9 +217,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
 
     // Trigger NWS Weather API, Active Alerts, and USGS Earthquake fetches
-    _fetchWeather(position.latitude, position.longitude);
-    _fetchAlerts(position.latitude, position.longitude);
-    _fetchEarthquakes(position.latitude, position.longitude);
+    await Future.wait([
+      _fetchWeather(position.latitude, position.longitude),
+      _fetchAlerts(position.latitude, position.longitude),
+      _fetchEarthquakes(position.latitude, position.longitude),
+    ]);
 
     try {
       final placemark = await _locationService.getPlacemarkFromCoordinates(
@@ -224,11 +277,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     } catch (e) {
       debugPrint('MAWA Reverse Geocoding Exception: $e');
     }
+
+    // Generate AI Safety Briefing automatically once environmental data is loaded
+    _generateAiBriefing();
   }
 
   Future<void> _checkAndRequestLocationPermission() async {
     try {
-      // 1. Check if location services (GPS hardware) are enabled on the device
       final isGpsEnabled = await _locationService.isLocationServiceEnabled();
       if (!isGpsEnabled) {
         if (mounted) {
@@ -245,10 +300,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         return;
       }
 
-      // 2. Check current location permission status
       final currentStatus = await _locationService.checkPermission();
 
-      // If permission is already granted, clear permanently denied banner and read GPS
       if (_locationService.isGranted(currentStatus)) {
         if (mounted && _isPermanentlyDenied) {
           setState(() {
@@ -267,7 +320,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           });
         }
 
-        // Read GPS coordinates and fetch weather/address/alerts/earthquakes
         final position = await _locationService.getCurrentPosition();
         if (position != null) {
           await _fetchAndReverseGeocodeLocation(position);
@@ -275,7 +327,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         return;
       }
 
-      // If permission is permanently denied, update UI state to show blocked banner
       if (_locationService.isPermanentlyDenied(currentStatus)) {
         if (mounted) {
           setState(() {
@@ -285,7 +336,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         return;
       }
 
-      // Prompt system location permission dialog for unrequested / denied status
       final requestedStatus = await _locationService.requestPermission();
 
       if (!mounted) return;
@@ -302,7 +352,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ),
         );
 
-        // Read GPS coordinates and fetch weather/address/alerts/earthquakes
         final position = await _locationService.getCurrentPosition();
         if (position != null) {
           await _fetchAndReverseGeocodeLocation(position);
@@ -326,7 +375,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         );
       }
     } catch (_) {
-      // Gracefully handle any platform permission errors without crashing the app
+      // Gracefully handle permission errors
     }
   }
 
@@ -339,6 +388,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
       child: Text(
         text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: TextStyle(
           fontSize: 11.0,
           fontWeight: FontWeight.w600,
@@ -416,7 +467,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
             const SizedBox(height: 24),
 
-            // Location Access Blocked Banner (Displayed when permanently denied)
+            // Location Access Blocked Banner
             if (_isPermanentlyDenied) ...[
               Card(
                 child: Padding(
@@ -472,6 +523,160 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
               const SizedBox(height: 24),
             ],
+
+            // 🤖 PROMINENT TOP CARD: AI Daily Safety Briefing
+            Card(
+              elevation: 2,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16.0),
+                side: BorderSide(
+                  color: Theme.of(context).colorScheme.primary.withOpacity(0.3),
+                  width: 1.5,
+                ),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(16.0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.smart_toy_outlined,
+                                color: Theme.of(context).colorScheme.primary,
+                              ),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: Text(
+                                  'AI Daily Safety Briefing',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleMedium
+                                      ?.copyWith(
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.refresh, size: 20),
+                          tooltip: 'Refresh Briefing',
+                          onPressed:
+                              _isBriefingLoading ? null : _generateAiBriefing,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.location_on_outlined,
+                          size: 15,
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            _geocodedAddress ??
+                                '${widget.userProfile.city}, ${widget.userProfile.state}',
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                  color: Theme.of(context).colorScheme.primary,
+                                ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 24),
+                    if (_isBriefingLoading)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 24.0),
+                        child: Center(
+                          child: Column(
+                            children: [
+                              CircularProgressIndicator(),
+                              SizedBox(height: 12),
+                              Text('Generating AI Safety Briefing...'),
+                            ],
+                          ),
+                        ),
+                      )
+                    else if (_briefingError != null)
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(12.0),
+                        decoration: BoxDecoration(
+                          color: Colors.orange.shade50,
+                          borderRadius: BorderRadius.circular(8.0),
+                          border: Border.all(color: Colors.orange.shade200),
+                        ),
+                        child: Text(
+                          _briefingError!,
+                          style: TextStyle(color: Colors.orange.shade900),
+                        ),
+                      )
+                    else if (_aiBriefing != null) ...[
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(14.0),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF4F9FF),
+                          borderRadius: BorderRadius.circular(10.0),
+                          border: Border.all(color: const Color(0xFFCFE3F7)),
+                        ),
+                        child: Text(
+                          _aiBriefing!.text,
+                          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                                height: 1.45,
+                              ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Flexible(
+                            child: _buildBadge(
+                              'Generated by: ${_aiBriefing!.activeModel}',
+                              backgroundColor: const Color(0xFFE6F0FB),
+                              textColor: Theme.of(context).colorScheme.primary,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            'Updated ${_aiBriefing!.timestamp.hour}:${_aiBriefing!.timestamp.minute.toString().padLeft(2, '0')}',
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(color: Colors.grey.shade600),
+                          ),
+                        ],
+                      ),
+                    ] else
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton.icon(
+                          onPressed: _generateAiBriefing,
+                          icon: const Icon(Icons.auto_awesome, size: 18),
+                          label: const Text('Generate Safety Briefing'),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 24),
 
             // Current Weather Card
             Card(
@@ -673,7 +878,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           return Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Row(
+                              Wrap(
+                                spacing: 8.0,
+                                runSpacing: 4.0,
                                 children: [
                                   _buildBadge(
                                     'City-wide',
@@ -681,7 +888,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                     textColor:
                                         Theme.of(context).colorScheme.primary,
                                   ),
-                                  const SizedBox(width: 8),
                                   _buildBadge(
                                     'for your information',
                                     backgroundColor: const Color(0xFFF4F9FF),

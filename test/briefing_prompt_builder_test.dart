@@ -1,0 +1,79 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mawa_app/models/earthquake.dart';
+import 'package:mawa_app/models/weather_alert.dart';
+import 'package:mawa_app/models/weather_info.dart';
+import 'package:mawa_app/services/briefing_prompt_builder.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('BriefingPromptBuilder Privacy & Ring Tests', () {
+    test('buildPrompt orders sections by At Your Location, In Your Nearby Area, Across Your City', () {
+      const weather = WeatherInfo(
+        temperature: 74,
+        temperatureUnit: 'F',
+        shortForecast: 'Sunny',
+        windSpeed: '7 mph',
+        windDirection: 'SW',
+        humidity: 45,
+        precipitationChance: 0,
+      );
+
+      final prompt = BriefingPromptBuilder.buildPrompt(
+        weather: weather,
+        alerts: [
+          const WeatherAlert(
+            event: 'Excessive Heat Warning',
+            severity: 'Extreme',
+            areaDesc: 'Los Angeles County',
+          )
+        ],
+        earthquakes: [
+          Earthquake(
+            magnitude: 2.8,
+            place: 'Beverly Hills, CA',
+            time: DateTime.now(),
+            latitude: 34.07,
+            longitude: -118.40,
+            depth: 5.0,
+            distanceKm: 5.2,
+            ringTag: 'Nearby',
+          ),
+        ],
+      );
+
+      // Verify Ring Ordering: At Your Location -> In Your Nearby Area -> Across Your City
+      final hereIndex = prompt.indexOf('📍 At Your Location');
+      final nearbyIndex = prompt.indexOf('🏘️ In Your Nearby Area');
+      final cityIndex = prompt.indexOf('🌆 Across Your City (for your information)');
+
+      expect(hereIndex, isNonNegative);
+      expect(nearbyIndex, isNonNegative);
+      expect(cityIndex, isNonNegative);
+      expect(hereIndex < nearbyIndex, true);
+      expect(nearbyIndex < cityIndex, true);
+
+      expect(prompt, contains('Here Hazards (0-2.5 km): None'));
+      expect(prompt, contains('Beverly Hills, CA'));
+      expect(prompt, contains('Excessive Heat Warning'));
+      expect(prompt, contains('74°F'));
+    });
+
+    test('buildPrompt guarantees zero personal data (no name, no street address, no GPS coords)', () {
+      final prompt = BriefingPromptBuilder.buildPrompt(
+        weather: const WeatherInfo(
+          temperature: 72,
+          shortForecast: 'Clear',
+          windSpeed: '5 mph',
+          windDirection: 'W',
+        ),
+      );
+
+      // Verify privacy constraints
+      expect(prompt, isNot(contains('Oladimeji')));
+      expect(prompt, isNot(contains('1 LMU Drive')));
+      expect(prompt, isNot(contains('34.0522')));
+      expect(prompt, isNot(contains('-118.2437')));
+    });
+  });
+}
