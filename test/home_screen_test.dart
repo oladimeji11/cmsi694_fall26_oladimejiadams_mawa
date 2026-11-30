@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:mawa_app/models/earthquake.dart';
+import 'package:mawa_app/models/news_story.dart';
 import 'package:mawa_app/models/user_profile.dart';
 import 'package:mawa_app/models/weather_alert.dart';
 import 'package:mawa_app/models/weather_info.dart';
@@ -11,6 +12,7 @@ import 'package:mawa_app/services/auth_service.dart';
 import 'package:mawa_app/services/earthquake_service.dart';
 import 'package:mawa_app/services/llm_service.dart';
 import 'package:mawa_app/services/location_service.dart';
+import 'package:mawa_app/services/news_service.dart';
 import 'package:mawa_app/services/weather_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -130,10 +132,13 @@ class FakeEarthquakeService extends EarthquakeService {
 
 class FakeLlmService extends LlmService {
   final LlmResult? mockResult;
+  final LlmResult? newsSummaryResult;
   final bool shouldFail;
+  final List<String> prompts = [];
 
   FakeLlmService({
     this.mockResult,
+    this.newsSummaryResult,
     this.shouldFail = false,
   });
 
@@ -148,6 +153,10 @@ class FakeLlmService extends LlmService {
     String? targetModel,
   }) async {
     calls++;
+    prompts.add(prompt);
+    if (newsSummaryResult != null && prompt.contains('Summarize each local news story')) {
+      return newsSummaryResult!;
+    }
     if (shouldFail) {
       return const LlmResult(
         text: 'AI Briefing unavailable. Raw environmental data displayed below.',
@@ -162,6 +171,20 @@ class FakeLlmService extends LlmService {
           activeModel: 'openrouter/free',
           isSuccess: true,
         );
+  }
+}
+
+class FakeNewsService extends NewsService {
+  final List<NewsStory> stories;
+  final List<String> failedOutlets;
+  final bool unreachable;
+
+  FakeNewsService({this.stories = const [], this.failedOutlets = const [], this.unreachable = false});
+
+  @override
+  Future<NewsFetchResult> fetchRecentStories() async {
+    if (unreachable) throw const NewsUnavailableException(['KTLA', 'LA Times']);
+    return NewsFetchResult(stories: stories, failedOutlets: failedOutlets);
   }
 }
 
@@ -674,5 +697,101 @@ void main() {
     // Verify session is ended and LoginScreen is shown
     expect(authService.isSessionActive, false);
     expect(find.text('Welcome Back, Jane!'), findsOneWidget);
+  });
+
+  group('Local News by Ring', () {
+    final fireStory = NewsStory(
+      outlet: 'KTLA',
+      title: 'Brush fire burns near Culver City homes',
+      description: 'Firefighters are battling a brush fire near homes in Culver City.',
+      link: 'https://ktla.test/fire',
+      published: DateTime.now().subtract(const Duration(hours: 1)),
+    );
+    final footballStory = NewsStory(
+      outlet: 'LA Times',
+      title: 'Auburn upsets Alabama',
+      description: 'College football results.',
+      link: 'https://lat.test/football',
+      published: DateTime.now().subtract(const Duration(hours: 2)),
+    );
+
+    Future<FakeLlmService> pumpHome(WidgetTester tester, FakeNewsService news,
+        {LlmResult? newsSummary, LlmResult? briefing}) async {
+      final llm = FakeLlmService(
+        newsSummaryResult: newsSummary,
+        mockResult: briefing ??
+            const LlmResult(text: 'It is 72°F and Sunny. [W1]', activeModel: 'openrouter/free', isSuccess: true),
+      );
+      await tester.pumpWidget(buildTestableWidget(HomeScreen(
+        userProfile: testProfile,
+        authService: authService,
+        locationService: FakeLocationService(currentStatus: LocationPermission.whileInUse),
+        weatherService: FakeWeatherService(),
+        earthquakeService: FakeEarthquakeService(),
+        llmService: llm,
+        newsService: news,
+      )));
+      await tester.pumpAndSettle();
+      return llm;
+    }
+
+    testWidgets('matched story shows ring, one-sentence summary, outlet, time, link and not-official label',
+        (tester) async {
+      await pumpHome(
+        tester,
+        FakeNewsService(stories: [fireStory, footballStory]),
+        newsSummary: const LlmResult(
+            text: '[N1] Firefighters are battling a brush fire near homes in Culver City.',
+            activeModel: 'm',
+            isSuccess: true),
+      );
+      await tester.scrollUntilVisible(find.text('Local News Near You'), 300);
+
+      expect(find.text('Local News Near You'), findsOneWidget);
+      expect(find.text('Firefighters are battling a brush fire near homes in Culver City.'), findsWidgets);
+      expect(find.text('Auburn upsets Alabama'), findsNothing, reason: 'no nearby place, so dropped');
+      expect(find.text('Culver City'), findsOneWidget); // matched place badge
+      expect(find.text('Nearby'), findsWidgets); // ring badge (Culver City is ~10 km from the test GPS)
+      expect(find.textContaining('KTLA · Today'), findsWidgets);
+      expect(find.text('Read story'), findsWidgets);
+      expect(find.text('News report, not official'), findsWidgets);
+    });
+
+    testWidgets('matched news is passed to the briefing prompt as another source', (tester) async {
+      final llm = await pumpHome(
+        tester,
+        FakeNewsService(stories: [fireStory]),
+        newsSummary: const LlmResult(
+            text: '[N1] Firefighters are battling a brush fire near homes in Culver City.',
+            activeModel: 'm',
+            isSuccess: true),
+      );
+      final briefingPrompt = llm.prompts.firstWhere((p) => p.contains('--- DATA ---'));
+      expect(briefingPrompt, contains('[N1] (KTLA · News report, not official) Firefighters are battling'));
+    });
+
+    testWidgets('summary naming a place not in the story drops that story', (tester) async {
+      await pumpHome(
+        tester,
+        FakeNewsService(stories: [fireStory]),
+        newsSummary: const LlmResult(
+            text: '[N1] A brush fire is spreading from Culver City into Santa Monica.',
+            activeModel: 'm',
+            isSuccess: true),
+      );
+      await tester.scrollUntilVisible(find.text('Local News Near You'), 300);
+      expect(find.textContaining('Santa Monica'), findsNothing);
+      expect(find.text('No local news stories mention places near you right now.'), findsOneWidget);
+    });
+
+    testWidgets('unreachable feed shows a clear message and the app keeps working', (tester) async {
+      await pumpHome(tester, FakeNewsService(unreachable: true));
+      await tester.scrollUntilVisible(find.text('Local News Near You'), 300);
+
+      expect(find.textContaining('Local news is unavailable right now'), findsOneWidget);
+      expect(find.textContaining('KTLA or LA Times'), findsOneWidget);
+      expect(find.text('Current Weather'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
 }

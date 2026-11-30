@@ -1,4 +1,5 @@
 import '../models/earthquake.dart';
+import '../models/news_story.dart';
 import '../models/source_fact.dart';
 import '../models/weather_alert.dart';
 import '../models/weather_info.dart';
@@ -22,9 +23,11 @@ class BriefingPromptBuilder {
     WeatherInfo? weather,
     List<WeatherAlert> alerts = const [],
     List<Earthquake> earthquakes = const [],
+    List<NewsStory> news = const [],
   }) {
     return buildGroundedPrompt(
-      SourceFactSet.from(weather: weather, alerts: alerts, earthquakes: earthquakes),
+      SourceFactSet.from(
+          weather: weather, alerts: alerts, earthquakes: earthquakes, news: news),
     );
   }
 
@@ -45,6 +48,8 @@ class BriefingPromptBuilder {
         '4. End every sentence that states a fact with the tag of the data line it came from, for example [Q1] or [W1, A1].');
     buffer.writeln(
         '5. If a section has no data, say there is nothing to report there. Do not guess.');
+    buffer.writeln(
+        '6. Items marked "News report, not official" come from local news, not official agencies. When you mention one, say it is a news report from that outlet.');
     buffer.writeln('');
     buffer.writeln('Organize the briefing under these 3 headers, exactly as written:');
     buffer.writeln(headerHere);

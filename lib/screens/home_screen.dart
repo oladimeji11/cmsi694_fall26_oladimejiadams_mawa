@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../models/ai_briefing.dart';
 import '../models/earthquake.dart';
+import '../models/news_story.dart';
 import '../models/source_fact.dart';
 import '../models/user_profile.dart';
 import '../models/weather_alert.dart';
@@ -10,19 +12,23 @@ import '../services/auth_service.dart';
 import '../services/grounded_briefing_service.dart';
 import '../services/earthquake_service.dart';
 import '../services/llm_service.dart';
+import '../services/news_ring_matcher.dart';
+import '../services/news_service.dart';
+import '../services/news_summarizer.dart';
 import '../services/location_service.dart';
 import '../services/weather_service.dart';
 import 'llm_test_screen.dart';
 import 'login_screen.dart';
 
 /// The Home landing screen dashboard displaying user greeting, AI daily safety briefing card,
-/// current weather metrics, active weather alerts, recent earthquakes, and account profile details.
+/// current weather metrics, active weather alerts, recent earthquakes, local news by ring, and account profile details.
 class HomeScreen extends StatefulWidget {
   final UserProfile userProfile;
   final AuthService authService;
   final LocationService? locationService;
   final WeatherService? weatherService;
   final EarthquakeService? earthquakeService;
+  final NewsService? newsService;
   final LlmService? llmService;
 
   const HomeScreen({
@@ -32,6 +38,7 @@ class HomeScreen extends StatefulWidget {
     this.locationService,
     this.weatherService,
     this.earthquakeService,
+    this.newsService,
     this.llmService,
   });
 
@@ -45,6 +52,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   late final EarthquakeService _earthquakeService;
   late final LlmService _llmService;
   late final GroundedBriefingService _briefingService;
+  late final NewsService _newsService;
+  late final NewsSummarizer _newsSummarizer;
+  final NewsRingMatcher _newsMatcher = NewsRingMatcher();
 
   bool _isPermanentlyDenied = false;
   String? _geocodedAddress;
@@ -61,6 +71,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _isEarthquakesLoading = false;
   String? _earthquakesError;
 
+  /// Matched stories (ring set). Summaries are added once, before the first briefing.
+  List<NewsStory> _newsStories = [];
+  bool _newsSummarized = false;
+  bool _isNewsLoading = false;
+  String? _newsError;
+  List<String> _newsFailedOutlets = [];
+
   AiBriefing? _aiBriefing;
   bool _isBriefingLoading = false;
   String? _briefingError;
@@ -71,8 +88,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _locationService = widget.locationService ?? LocationService();
     _weatherService = widget.weatherService ?? WeatherService();
     _earthquakeService = widget.earthquakeService ?? EarthquakeService();
+    _newsService = widget.newsService ?? NewsService();
     _llmService = widget.llmService ?? LlmService();
     _briefingService = GroundedBriefingService(_llmService);
+    _newsSummarizer = NewsSummarizer(_llmService);
 
     // Register lifecycle observer to listen for app resume events
     WidgetsBinding.instance.addObserver(this);
@@ -104,10 +123,26 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     });
 
     try {
+      // One sentence per matched news story, checked against that story.
+      // Stories whose summary names a place not in the story are dropped.
+      if (!_newsSummarized && _newsStories.isNotEmpty) {
+        final summaries = await _newsSummarizer.summarize(_newsStories);
+        for (final o in summaries.outcomes.where((o) => !o.kept)) {
+          debugPrint('MAWA News summary dropped (${o.story.title}): ${o.reason}');
+        }
+        if (mounted) {
+          setState(() {
+            _newsStories = summaries.stories;
+            _newsSummarized = true;
+          });
+        }
+      }
+
       final facts = SourceFactSet.from(
         weather: _weatherInfo,
         alerts: _activeAlerts,
         earthquakes: _earthquakes,
+        news: _newsSummarized ? _newsStories : const [],
       );
 
       // Generate, check against the source data, retry once, or fall back to
@@ -215,6 +250,53 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _fetchNews(double latitude, double longitude) async {
+    setState(() {
+      _isNewsLoading = true;
+      _newsError = null;
+    });
+
+    try {
+      final result = await _newsService.fetchRecentStories();
+      final matched = _newsMatcher.match(result.stories, latitude, longitude);
+      if (mounted) {
+        setState(() {
+          _newsStories = matched;
+          _newsSummarized = false;
+          _newsFailedOutlets = result.failedOutlets;
+          _isNewsLoading = false;
+        });
+      }
+    } on NewsUnavailableException catch (e) {
+      if (mounted) {
+        setState(() {
+          _newsStories = [];
+          _newsError = e.message;
+          _isNewsLoading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _newsStories = [];
+          _newsError = 'Local news is unavailable right now. '
+              'Official weather and earthquake data are still shown.';
+          _isNewsLoading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _openStory(String link) async {
+    final uri = Uri.tryParse(link);
+    if (uri == null) return;
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (e) {
+      debugPrint('MAWA could not open news link: $e');
+    }
+  }
+
   Future<void> _fetchAndReverseGeocodeLocation(Position position) async {
     debugPrint(
       'MAWA GPS Location: Latitude ${position.latitude}, Longitude ${position.longitude}',
@@ -225,6 +307,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _fetchWeather(position.latitude, position.longitude),
       _fetchAlerts(position.latitude, position.longitude),
       _fetchEarthquakes(position.latitude, position.longitude),
+      _fetchNews(position.latitude, position.longitude),
     ]);
 
     try {
@@ -420,11 +503,30 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       style: bodyStyle,
                       children: [
                         TextSpan(text: s.text),
-                        for (final source in s.sources) ...[
+                        for (final source in s.sources.where((l) =>
+                            !l.endsWith(SourceFact.newsDisclaimer))) ...[
                           const TextSpan(text: ' '),
                           WidgetSpan(
                             alignment: PlaceholderAlignment.middle,
                             child: _buildSourceChip(source),
+                          ),
+                        ],
+                        // News items: outlet, time and link, labeled not official.
+                        for (final fact in s.factIds
+                            .map(briefing.facts.byId)
+                            .whereType<SourceFact>()
+                            .where((f) => f.kind == FactKind.news)) ...[
+                          const TextSpan(text: ' '),
+                          WidgetSpan(
+                            alignment: PlaceholderAlignment.middle,
+                            child: InkWell(
+                              onTap: fact.link == null ? null : () => _openStory(fact.link!),
+                              child: _buildBadge(
+                                '${fact.outletName} · ${fact.publishedAt != null ? _formatNewsTime(fact.publishedAt!) : ''} · ${SourceFact.newsDisclaimer} ↗',
+                                backgroundColor: const Color(0xFFFFF3E0),
+                                textColor: const Color(0xFFE65100),
+                              ),
+                            ),
                           ),
                         ],
                       ],
@@ -467,14 +569,68 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text('•  '),
-                  Expanded(child: Text(fact.displayText)),
+                  Expanded(
+                    child: fact.kind == FactKind.news
+                        ? _buildNewsText(fact.displayText, fact.outletName ?? 'News',
+                            fact.publishedAt, fact.link)
+                        : Text(fact.displayText),
+                  ),
                   const SizedBox(width: 8),
-                  _buildSourceChip(fact.sourceLabel),
+                  if (fact.kind != FactKind.news) _buildSourceChip(fact.sourceLabel),
                 ],
               ),
             ),
       ],
     );
+  }
+
+  /// A news item: text, outlet · time, link, and the "not official" label.
+  Widget _buildNewsText(String text, String outlet, DateTime? published, String? link) {
+    final small = Theme.of(context).textTheme.bodySmall;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(text),
+        const SizedBox(height: 4),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            _buildBadge(
+              SourceFact.newsDisclaimer,
+              backgroundColor: const Color(0xFFFFF3E0),
+              textColor: const Color(0xFFE65100),
+            ),
+            Text(
+              published != null
+                  ? '$outlet · ${_formatNewsTime(published)}'
+                  : outlet,
+              style: small?.copyWith(color: Colors.grey.shade700),
+            ),
+            if (link != null && link.isNotEmpty)
+              InkWell(
+                onTap: () => _openStory(link),
+                child: Text(
+                  'Read story',
+                  style: small?.copyWith(
+                    color: Theme.of(context).colorScheme.primary,
+                    decoration: TextDecoration.underline,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  String _formatNewsTime(DateTime published) {
+    final local = published.toLocal();
+    final today = DateTime.now();
+    final sameDay = local.year == today.year && local.month == today.month && local.day == today.day;
+    final time = SourceFactSet.formatTime(local);
+    return sameDay ? 'Today $time' : '${SourceFactSet.weekdayName(local)} $time';
   }
 
   Widget _buildSourceChip(String source) {
@@ -1166,6 +1322,94 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             ],
                           );
                         },
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 24),
+
+            // Local News by Ring Card
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16.0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.newspaper_outlined, color: Colors.indigo.shade700),
+                        const SizedBox(width: 8),
+                        Text(
+                          'Local News Near You',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'News reports from the last 24 hours that name a place near you. '
+                      'Not official data.',
+                      style: Theme.of(context)
+                          .textTheme
+                          .bodySmall
+                          ?.copyWith(color: Colors.grey.shade700),
+                    ),
+                    const SizedBox(height: 12),
+                    if (_isNewsLoading)
+                      const Center(child: CircularProgressIndicator())
+                    else if (_newsError != null)
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(12.0),
+                        decoration: BoxDecoration(
+                          color: Colors.orange.shade50,
+                          borderRadius: BorderRadius.circular(8.0),
+                          border: Border.all(color: Colors.orange.shade200),
+                        ),
+                        child: Text(
+                          _newsError!,
+                          style: TextStyle(color: Colors.orange.shade900),
+                        ),
+                      )
+                    else if (_newsStories.isEmpty)
+                      const Text('No local news stories mention places near you right now.')
+                    else
+                      for (final story in _newsStories)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8.0),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 4,
+                                children: [
+                                  _buildRingBadge(story.ringTag ?? 'City-wide'),
+                                  if (story.matchedPlace != null)
+                                    _buildBadge(story.matchedPlace!),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              _buildNewsText(
+                                story.summary ?? story.title,
+                                story.outlet,
+                                story.published,
+                                story.link,
+                              ),
+                            ],
+                          ),
+                        ),
+                    if (_newsFailedOutlets.isNotEmpty && _newsError == null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8.0),
+                        child: Text(
+                          "Couldn't reach ${_newsFailedOutlets.join(' or ')} this time.",
+                          style: Theme.of(context)
+                              .textTheme
+                              .bodySmall
+                              ?.copyWith(color: Colors.orange.shade900),
+                        ),
                       ),
                   ],
                 ),

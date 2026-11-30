@@ -1,4 +1,5 @@
 import 'earthquake.dart';
+import 'news_story.dart';
 import 'weather_alert.dart';
 import 'weather_info.dart';
 
@@ -38,6 +39,12 @@ class SourceFact {
   /// Place names, event names and other words that may be stated about this fact.
   final Set<String> names;
 
+  /// News only: link to the story, publish time, and the headline plus
+  /// description (lowercase) that the model was allowed to use.
+  final String? link;
+  final DateTime? publishedAt;
+  final String sourceText;
+
   const SourceFact({
     required this.id,
     required this.source,
@@ -48,7 +55,12 @@ class SourceFact {
     this.numbers = const {},
     this.times = const {},
     this.names = const {},
+    this.link,
+    this.publishedAt,
+    this.sourceText = '',
   });
+
+  static const String newsDisclaimer = 'News report, not official';
 
   /// Label shown next to the item, e.g. `USGS`, `NWS` or the outlet name.
   String get sourceLabel {
@@ -58,7 +70,7 @@ class SourceFact {
       case FactSource.nws:
         return 'NWS';
       case FactSource.news:
-        return outletName ?? 'News';
+        return '${outletName ?? 'News'} · $newsDisclaimer';
     }
   }
 }
@@ -75,6 +87,7 @@ class SourceFactSet {
     WeatherInfo? weather,
     List<WeatherAlert> alerts = const [],
     List<Earthquake> earthquakes = const [],
+    List<NewsStory> news = const [],
   }) {
     final facts = <SourceFact>[];
 
@@ -144,6 +157,30 @@ class SourceFactSet {
       ));
     }
 
+    for (var i = 0; i < news.length; i++) {
+      final n = news[i];
+      final numbers = _numbersIn(n.sourceText);
+      final local = n.published.toLocal();
+      facts.add(SourceFact(
+        id: 'N${i + 1}',
+        source: FactSource.news,
+        outletName: n.outlet,
+        kind: FactKind.news,
+        ringTag: n.ringTag,
+        displayText: n.summary ?? n.title,
+        // Any number in the story may be repeated, whatever its kind.
+        numbers: {for (final k in NumberKind.values) k: numbers},
+        times: {formatTime(local), ..._timesIn(n.sourceText)},
+        names: {
+          ..._wordsIn('${n.sourceText} ${n.matchedPlace ?? ''} ${n.outlet}'),
+          weekdayName(local).toLowerCase(),
+        },
+        link: n.link,
+        publishedAt: n.published,
+        sourceText: n.sourceText.toLowerCase(),
+      ));
+    }
+
     return SourceFactSet(facts);
   }
 
@@ -191,6 +228,11 @@ class SourceFactSet {
   static Set<double> _numbersIn(String text) => RegExp(r'\d+(?:\.\d+)?')
       .allMatches(text)
       .map((m) => double.parse(m.group(0)!))
+      .toSet();
+
+  static Set<String> _timesIn(String text) => RegExp(r'\b(\d{1,2})(?::(\d{2}))?\s*([AaPp])\.?\s?[Mm]\b')
+      .allMatches(text)
+      .map((m) => '${int.parse(m.group(1)!)}:${m.group(2) ?? '00'} ${m.group(3)!.toUpperCase()}M')
       .toSet();
 
   static Set<String> _wordsIn(String text) => RegExp(r"[A-Za-z][A-Za-z'.-]*")
