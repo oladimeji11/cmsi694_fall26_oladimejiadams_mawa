@@ -49,7 +49,7 @@ void main() {
     final prompt = BriefingPromptBuilder.buildGroundedPrompt(f);
     expect(prompt, contains('Nearby Hazards (2.5-15 km): [N1] (KTLA · News report, not official) Evacuation warnings'));
     expect(prompt, contains('City-wide Hazards (>15 km): [Q1] (USGS)'));
-    expect(prompt, contains('say it is a news report from that outlet'));
+    expect(prompt, contains('attribute it'));
   });
 
   test('a briefing sentence grounded in a news story passes and carries the news label', () {

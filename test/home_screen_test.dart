@@ -215,7 +215,7 @@ void main() {
     );
   }
 
-  testWidgets('HomeScreen renders Hello greeting and Account Profile details',
+  testWidgets('HomeScreen shows a greeting, and profile details in the account sheet',
       (WidgetTester tester) async {
     final fakeLocationService = FakeLocationService(
       currentStatus: LocationPermission.whileInUse,
@@ -238,27 +238,21 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Verify Greeting
-    expect(find.text('Hello, Jane!'), findsOneWidget);
-    expect(
-      find.text('Dashboard'),
-      findsOneWidget,
-    );
+    // Greeting in the sky header
+    expect(find.textContaining(', Jane'), findsOneWidget);
 
-    // Verify Profile Details
-    expect(find.text('Account Profile'), findsOneWidget);
+    // Profile details live in the account sheet, opened from the avatar
+    expect(find.text('Jane Doe'), findsNothing);
+    await tester.tap(find.byTooltip('Account'));
+    await tester.pumpAndSettle();
     expect(find.text('Jane Doe'), findsOneWidget);
     expect(find.text('jane.doe@example.com'), findsOneWidget);
     expect(find.text('Los Angeles, California, US'), findsOneWidget);
     expect(fakeLocationService.getCurrentPositionCalled, true);
   });
 
-  testWidgets('HomeScreen renders verified AI briefing with a source label on each item',
+  testWidgets('HomeScreen renders the verified briefing as one paragraph with a sources row',
       (WidgetTester tester) async {
-    final fakeLocationService = FakeLocationService(
-      currentStatus: LocationPermission.whileInUse,
-    );
-    final fakeWeatherService = FakeWeatherService();
     final fakeEarthquakeService = FakeEarthquakeService(mockEarthquakes: [
       Earthquake(
         magnitude: 2.8,
@@ -273,10 +267,9 @@ void main() {
     ]);
     final fakeLlmService = FakeLlmService(
       mockResult: const LlmResult(
-        text: 'It is 72°F and Sunny. [W1]\n'
-            '🏘️ In Your Nearby Area\n'
-            'A magnitude 2.8 earthquake was recorded 5.2 km away. [Q1]',
-        activeModel: 'openrouter/free',
+        text: 'A small magnitude 2.8 earthquake was recorded about 5 km from you. [Q1]\n'
+            'Otherwise it is a calm 72°F and Sunny . [W1]',
+        activeModel: 'google/gemma-4-26b-a4b-it',
         isSuccess: true,
       ),
     );
@@ -286,22 +279,38 @@ void main() {
         HomeScreen(
           userProfile: testProfile,
           authService: authService,
-          locationService: fakeLocationService,
-          weatherService: fakeWeatherService,
+          locationService: FakeLocationService(currentStatus: LocationPermission.whileInUse),
+          weatherService: FakeWeatherService(),
           earthquakeService: fakeEarthquakeService,
           llmService: fakeLlmService,
+          newsService: FakeNewsService(),
         ),
       ),
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('AI Daily Safety Briefing'), findsOneWidget);
-    expect(find.textContaining('It is 72°F and Sunny.', findRichText: true), findsOneWidget);
-    expect(find.textContaining('magnitude 2.8 earthquake', findRichText: true), findsOneWidget);
-    expect(find.textContaining('[Q1]', findRichText: true), findsNothing);
+    expect(find.text('Your safety briefing'), findsOneWidget);
+    // One paragraph: both sentences in a single Text, no tags, no "$1".
+    expect(
+        find.text('A small magnitude 2.8 earthquake was recorded about 5 km from you. '
+            'Otherwise it is a calm 72°F and Sunny.'),
+        findsOneWidget);
+    expect(find.textContaining(r'$1'), findsNothing);
+    expect(find.textContaining('[Q1]'), findsNothing);
+    // One sources row, a collapsed "Based on" list, and no model ID in the badge.
     expect(find.text('USGS'), findsOneWidget);
     expect(find.text('NWS'), findsOneWidget);
-    expect(find.text('Verified against source data · openrouter/free'), findsOneWidget);
+    expect(find.text('Based on 2 items'), findsOneWidget);
+    expect(find.text('✓ Verified against source data'), findsOneWidget);
+    expect(find.textContaining('gemma'), findsNothing);
+    expect(find.textContaining('Updated '), findsOneWidget);
+
+    // Expanding the list shows each item with its source, and the model.
+    await tester.tap(find.text('Based on 2 items'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Magnitude 2.8 earthquake, 5.2 km away'), findsOneWidget);
+    expect(find.text('USGS'), findsNWidgets(2));
+    expect(find.textContaining('Written by google/gemma-4-26b-a4b-it'), findsOneWidget);
   });
 
   testWidgets('HomeScreen shows the plain item list when the AI text fails the check twice',
@@ -337,12 +346,12 @@ void main() {
     expect(fakeLlmService.calls, 2);
     expect(find.textContaining('95°F', findRichText: true), findsNothing);
     expect(find.textContaining("couldn't verify the AI summary"), findsOneWidget);
-    expect(find.textContaining('Current weather: 72°F, Sunny'), findsOneWidget);
+    expect(find.textContaining('Current weather: 72°F (feels mild), Sunny'), findsOneWidget);
     expect(find.text('NWS'), findsOneWidget);
     expect(find.text('Source data only'), findsOneWidget);
   });
 
-  testWidgets('HomeScreen renders Weather Card with temperature, condition, wind, humidity, precipitation',
+  testWidgets('Sky header shows temperature, condition, how it feels, wind, humidity and rain chance',
       (WidgetTester tester) async {
     final fakeLocationService = FakeLocationService(
       currentStatus: LocationPermission.whileInUse,
@@ -375,8 +384,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Current Weather'), findsOneWidget);
-    expect(find.text('75°F'), findsOneWidget);
+    expect(find.text('75°'), findsOneWidget);
+    expect(find.text('Warm, no rain right now'), findsOneWidget);
     expect(find.text('Partly Cloudy'), findsOneWidget);
     expect(find.text('8 mph NW'), findsOneWidget);
     expect(find.text('50%'), findsOneWidget);
@@ -406,7 +415,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Active Weather Alerts'), findsOneWidget);
+    expect(find.text('Alerts'), findsOneWidget);
     expect(find.text('No active alerts for your area'), findsOneWidget);
   });
 
@@ -433,7 +442,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Recent Earthquakes'), findsOneWidget);
+    expect(find.text('Earthquakes'), findsOneWidget);
     expect(find.text('No recent earthquakes near you'), findsOneWidget);
   });
 
@@ -473,7 +482,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Recent Earthquakes'), findsOneWidget);
+    expect(find.text('Earthquakes'), findsOneWidget);
     expect(find.text('Here'), findsOneWidget);
     expect(find.text('M 3.2'), findsOneWidget);
     expect(find.text('1.8 km away'), findsOneWidget);
@@ -651,11 +660,7 @@ void main() {
 
     // Verify Location Access Blocked banner and button
     expect(find.text('Location Access Blocked'), findsOneWidget);
-    expect(
-      find.text('Location access is blocked. Please enable location permissions in system settings.'),
-      findsOneWidget,
-    );
-    final settingsButton = find.widgetWithText(ElevatedButton, 'Open App Settings');
+    final settingsButton = find.text('Open App Settings');
     expect(settingsButton, findsOneWidget);
 
     // Tap button to verify openAppSettings is invoked
@@ -664,7 +669,7 @@ void main() {
     expect(fakeLocationService.openSettingsCalled, true);
   });
 
-  testWidgets('Tapping Logout ends session and navigates to LoginScreen',
+  testWidgets('Log out from the account sheet ends the session and shows LoginScreen',
       (WidgetTester tester) async {
     final fakeLocationService = FakeLocationService(
       currentStatus: LocationPermission.whileInUse,
@@ -689,9 +694,10 @@ void main() {
 
     expect(authService.isSessionActive, true);
 
-    // Tap Logout button
-    final logoutButton = find.byIcon(Icons.logout);
-    await tester.tap(logoutButton);
+    // Log out from the account sheet
+    await tester.tap(find.byTooltip('Account'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Log out'));
     await tester.pumpAndSettle();
 
     // Verify session is ended and LoginScreen is shown
@@ -745,16 +751,39 @@ void main() {
             activeModel: 'm',
             isSuccess: true),
       );
-      await tester.scrollUntilVisible(find.text('Local News Near You'), 300);
+      await tester.scrollUntilVisible(find.text('Local news'), 300);
 
-      expect(find.text('Local News Near You'), findsOneWidget);
+      expect(find.text('Local news'), findsOneWidget);
       expect(find.text('Firefighters are battling a brush fire near homes in Culver City.'), findsWidgets);
       expect(find.text('Auburn upsets Alabama'), findsNothing, reason: 'no nearby place, so dropped');
       expect(find.text('Culver City'), findsOneWidget); // matched place badge
       expect(find.text('Nearby'), findsWidgets); // ring badge (Culver City is ~10 km from the test GPS)
-      expect(find.textContaining('KTLA · Today'), findsWidgets);
+      expect(find.text('KTLA'), findsWidgets);
+      expect(find.textContaining('Today'), findsWidgets);
       expect(find.text('Read story'), findsWidgets);
       expect(find.text('News report, not official'), findsWidgets);
+    });
+
+    testWidgets('news cited in the briefing shows "KTLA · news" and its label, time and link in the list',
+        (tester) async {
+      await pumpHome(
+        tester,
+        FakeNewsService(stories: [fireStory]),
+        newsSummary: const LlmResult(
+            text: '[N1] Firefighters are battling a brush fire near homes in Culver City.',
+            activeModel: 'm',
+            isSuccess: true),
+        briefing: const LlmResult(
+            text: 'KTLA reports firefighters are battling a brush fire near homes in Culver City. [N1] '
+                'It is 72°F and Sunny. [W1]',
+            activeModel: 'm',
+            isSuccess: true),
+      );
+      expect(find.text('KTLA news'), findsOneWidget);
+      await tester.tap(find.text('Based on 2 items'));
+      await tester.pumpAndSettle();
+      expect(find.text('News report, not official'), findsWidgets);
+      expect(find.text('Read story'), findsWidgets);
     });
 
     testWidgets('matched news is passed to the briefing prompt as another source', (tester) async {
@@ -779,23 +808,23 @@ void main() {
             activeModel: 'm',
             isSuccess: true),
       );
-      await tester.scrollUntilVisible(find.text('Local News Near You'), 300);
+      await tester.scrollUntilVisible(find.text('Local news'), 300);
       expect(find.textContaining('Santa Monica'), findsNothing);
       expect(find.text('No local news stories mention places near you right now.'), findsOneWidget);
     });
 
     testWidgets('unreachable feed shows a clear message and the app keeps working', (tester) async {
       await pumpHome(tester, FakeNewsService(unreachable: true));
-      await tester.scrollUntilVisible(find.text('Local News Near You'), 300);
+      await tester.scrollUntilVisible(find.text('Local news'), 300);
 
       expect(find.textContaining('Local news is unavailable right now'), findsOneWidget);
       expect(find.textContaining('KTLA or LA Times'), findsOneWidget);
-      expect(find.text('Current Weather'), findsOneWidget);
+      expect(find.text('72°'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
 
-  testWidgets('Recent Earthquakes shows at most the 5 closest, with a note', (tester) async {
+  testWidgets('Earthquakes shows 3, then up to the 5 closest, with a note', (tester) async {
     final quakes = [
       for (var i = 0; i < 8; i++)
         Earthquake(
@@ -823,13 +852,79 @@ void main() {
     await tester.scrollUntilVisible(find.textContaining('Showing the 5 closest'), 300,
         scrollable: find.byType(Scrollable).first);
 
-    expect(find.text('M 2.5'), findsOneWidget);
+    // 3 shown, "Show 2 more" reveals up to 5.
+    expect(find.text('M 2.7'), findsOneWidget);
+    expect(find.text('M 2.8'), findsNothing);
+    await tester.ensureVisible(find.text('Show 2 more'));
+    await tester.tap(find.text('Show 2 more'));
+    await tester.pumpAndSettle();
     expect(find.text('M 2.9'), findsOneWidget);
     expect(find.text('M 3.0'), findsNothing);
+    expect(find.text('Show less'), findsOneWidget);
     expect(find.text('Showing the 5 closest of 8 earthquakes in the last 7 days.'), findsOneWidget);
 
     final briefingPrompt = llm.prompts.firstWhere((p) => p.contains('--- DATA ---'));
     expect(briefingPrompt, contains('[Q5]'));
     expect(briefingPrompt, isNot(contains('[Q6]')));
+  });
+
+  testWidgets('AI unavailable shows a short message and Try again, not the data list', (tester) async {
+    final llm = FakeLlmService(
+      mockResult: const LlmResult(text: 'AI response timed out.', activeModel: 'm', isSuccess: false),
+    );
+    await tester.pumpWidget(buildTestableWidget(HomeScreen(
+      userProfile: testProfile,
+      authService: authService,
+      locationService: FakeLocationService(currentStatus: LocationPermission.whileInUse),
+      weatherService: FakeWeatherService(),
+      earthquakeService: FakeEarthquakeService(),
+      llmService: llm,
+      newsService: FakeNewsService(),
+    )));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining("Your AI briefing isn't available right now"), findsOneWidget);
+    expect(find.text('Try again'), findsOneWidget);
+    expect(find.text('AI briefing unavailable'), findsOneWidget);
+    expect(find.textContaining('Current weather: 72°F'), findsNothing);
+    expect(find.textContaining('timed out'), findsNothing);
+
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(llm.calls, 2);
+  });
+
+  testWidgets('Local news shows 3 stories, then "Show 2 more" reveals up to 5', (tester) async {
+    const places = ['Culver City', 'Inglewood', 'Venice', 'Westwood', 'Pasadena', 'Burbank'];
+    const topics = ['Fire', 'Flooding', 'Crash', 'Outage', 'Rescue', 'Closure'];
+    final stories = [
+      for (var i = 0; i < 6; i++)
+        NewsStory(
+          outlet: 'KTLA',
+          title: '${topics[i]} in ${places[i]}',
+          description: '',
+          link: 'https://ktla.test/$i',
+          published: DateTime.now().subtract(Duration(hours: i + 1)),
+        ),
+    ];
+    await tester.pumpWidget(buildTestableWidget(HomeScreen(
+      userProfile: testProfile,
+      authService: authService,
+      locationService: FakeLocationService(currentStatus: LocationPermission.whileInUse),
+      weatherService: FakeWeatherService(),
+      earthquakeService: FakeEarthquakeService(),
+      llmService: FakeLlmService(
+        newsSummaryResult: const LlmResult(text: '', activeModel: 'm', isSuccess: false),
+      ),
+      newsService: FakeNewsService(stories: stories),
+    )));
+    await tester.pumpAndSettle();
+
+    final rows = find.textContaining(RegExp(r'^(Fire|Flooding|Crash|Outage|Rescue|Closure) in '));
+    expect(rows, findsNWidgets(3));
+    await tester.ensureVisible(find.text('Show 2 more'));
+    await tester.tap(find.text('Show 2 more'));
+    await tester.pumpAndSettle();
+    expect(rows, findsNWidgets(5));
   });
 }

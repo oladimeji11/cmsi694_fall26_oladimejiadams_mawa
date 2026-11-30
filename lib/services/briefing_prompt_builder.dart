@@ -3,7 +3,6 @@ import '../models/news_story.dart';
 import '../models/source_fact.dart';
 import '../models/weather_alert.dart';
 import '../models/weather_info.dart';
-import 'briefing_verifier.dart';
 
 /// Builds the grounded, privacy-safe LLM briefing prompt.
 ///
@@ -11,13 +10,12 @@ import 'briefing_verifier.dart';
 /// sent to the AI model. Only the verified NWS/USGS facts are included.
 ///
 /// Grounding: every data line carries a tag such as `[Q1]` and the model is
-/// told to use only those facts and to cite the tag on every sentence, so the
+/// told to use only those facts and to cite tags on every sentence, so the
 /// app can check the answer and show where each statement came from.
+///
+/// Style: one short paragraph that leads with the bottom line and groups
+/// similar items, so a resident can read it in a few seconds.
 class BriefingPromptBuilder {
-  static const String headerHere = BriefingHeaders.here;
-  static const String headerNearby = BriefingHeaders.nearby;
-  static const String headerCity = BriefingHeaders.city;
-
   /// Convenience wrapper that builds the fact set from raw API models.
   static String buildPrompt({
     WeatherInfo? weather,
@@ -34,7 +32,7 @@ class BriefingPromptBuilder {
   static String buildGroundedPrompt(SourceFactSet facts) {
     final buffer = StringBuffer();
     buffer.writeln(
-      'You are a warm, reassuring local weather and environmental safety companion writing a short briefing for a resident.',
+      'You write a short local safety briefing so a resident can quickly understand what is happening around them and decide whether to do anything.',
     );
     buffer.writeln('');
     buffer.writeln('STRICT GROUNDING RULES (follow every rule):');
@@ -43,18 +41,27 @@ class BriefingPromptBuilder {
     buffer.writeln(
         '2. Do not mention any place, event, alert, news story, person or organization that is not in the DATA block.');
     buffer.writeln(
-        '3. Copy every magnitude, distance, temperature, percentage and time exactly as written in the DATA block. Do not convert units or estimate.');
+        '3. Never change a number or time. You may round (5.2 km -> about 5 km) or leave numbers out, but never invent or convert them.');
     buffer.writeln(
-        '4. End every sentence that states a fact with the tag of the data line it came from, for example [Q1] or [W1, A1].');
+        '4. End every sentence with the tag(s) of the data lines it uses, for example [A1] or [Q1, Q2, Q3].');
     buffer.writeln(
-        '5. If a section has no data, say there is nothing to report there. Do not guess.');
-    buffer.writeln(
-        '6. Items marked "News report, not official" come from local news, not official agencies. When you mention one, say it is a news report from that outlet.');
+        '5. Items marked "News report, not official" come from local news, not official agencies. When you mention one, attribute it ("KTLA reports ...").');
     buffer.writeln('');
-    buffer.writeln('Organize the briefing under these 3 headers, exactly as written:');
-    buffer.writeln(headerHere);
-    buffer.writeln(headerNearby);
-    buffer.writeln(headerCity);
+    buffer.writeln('HOW TO WRITE IT:');
+    buffer.writeln(
+        '- Write ONE paragraph of 3 to 5 sentences, at most 90 words. No headers, no bullet points, no lists, no greeting.');
+    buffer.writeln(
+        '- The first sentence says what it is like if the resident steps outside right now: the temperature, how it feels (cold, cool, mild, warm or hot), and whether it is raining, cloudy or clear. Use the weather line [W1].');
+    buffer.writeln(
+        '- The second sentence is the most important thing happening and whether they need to do anything. Priority: weather warnings or watches, then earthquakes Here or Nearby, then nearby news, then city-wide items. If nothing notable is happening, say so plainly.');
+    buffer.writeln(
+        '- Group similar items instead of listing them: give the count and the largest or most relevant one (for example "five small earthquakes off Manhattan Beach since Saturday, the largest magnitude 5.0"). Never list every earthquake.');
+    buffer.writeln(
+        '- Describe the weather in a few words. Mention wind, humidity or rain chance only if they matter.');
+    buffer.writeln(
+        '- Mention at most 2 news stories, and skip stories that repeat each other.');
+    buffer.writeln(
+        '- Use the ring labels to say where things are: Here = at your location, Nearby = in your area, City-wide = across the city.');
     buffer.writeln('');
     buffer.writeln('--- DATA ---');
 
@@ -67,11 +74,6 @@ class BriefingPromptBuilder {
     buffer.writeln('City-wide Hazards (>15 km): ${_ring(facts, 'City-wide')}');
     buffer.writeln('--- END DATA ---');
     buffer.writeln('');
-    buffer.writeln('WRITING GUIDELINES:');
-    buffer.writeln('- Start with a short, warm greeting and a one-sentence weather summary.');
-    buffer.writeln('- Write in natural, complete sentences, not raw data lines.');
-    buffer.writeln('- Keep it under 130 words.');
-
     return buffer.toString();
   }
 
@@ -85,7 +87,7 @@ class BriefingPromptBuilder {
       buffer.writeln('- $p');
     }
     buffer.writeln(
-        'Write a new briefing that fixes these problems. Use only the DATA block and cite a tag on every fact.');
+        'Write a new one-paragraph briefing that fixes these problems. Use only the DATA block and cite tags on every sentence.');
     return buffer.toString();
   }
 

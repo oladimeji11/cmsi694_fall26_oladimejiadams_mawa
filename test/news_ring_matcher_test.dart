@@ -73,12 +73,27 @@ void main() {
     expect(result.single.ringTag, 'City-wide');
   });
 
+  test('stories that repeat each other are kept once', () {
+    final result = matcher.match([
+      story('Evacuation warnings issued for L.A. County burn areas ahead of storm', hour: 11),
+      story('L.A. County burn scars under evacuation warning again as SoCal prepares for rain', hour: 10),
+      story('Brush fire in Culver City', hour: 9),
+    ], lat, lng);
+    expect(result.length, 2);
+    expect(result.map((s) => s.title), contains('Brush fire in Culver City'));
+  });
+
+  test('different stories about the same place are not treated as duplicates', () {
+    expect(NewsRingMatcher.isDuplicate('Brush fire in Culver City', 'Culver City council approves budget'), false);
+  });
+
   test('sports stories naming a school are not matched to a neighborhood', () {
     expect(matcher.match([story('Washington takedown of Oregon helps Indiana, UCLA')], lat, lng), isEmpty);
   });
 
   test('keeps at most five stories, closest ring first', () {
-    final many = [for (var i = 0; i < 8; i++) story('Story $i in Pasadena', hour: i)]
+    const topics = ['Fire', 'Crash', 'Flooding', 'Outage', 'Parade', 'Protest', 'Closure', 'Rescue'];
+    final many = [for (var i = 0; i < 8; i++) story('${topics[i]} reported in Pasadena', hour: i)]
       ..add(story('Fire in Westchester'));
     final result = matcher.match(many, lat, lng);
     expect(result.length, NewsRingMatcher.maxStories);

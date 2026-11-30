@@ -9,7 +9,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('BriefingPromptBuilder Privacy & Ring Tests', () {
-    test('buildPrompt orders sections by At Your Location, In Your Nearby Area, Across Your City', () {
+    test('buildPrompt asks for one short synthesized paragraph and keeps the ring data', () {
       const weather = WeatherInfo(
         temperature: 74,
         temperatureUnit: 'F',
@@ -43,16 +43,14 @@ void main() {
         ],
       );
 
-      // Verify Ring Ordering: At Your Location -> In Your Nearby Area -> Across Your City
-      final hereIndex = prompt.indexOf('📍 At Your Location');
-      final nearbyIndex = prompt.indexOf('🏘️ In Your Nearby Area');
-      final cityIndex = prompt.indexOf('🌆 Across Your City (for your information)');
-
-      expect(hereIndex, isNonNegative);
-      expect(nearbyIndex, isNonNegative);
-      expect(cityIndex, isNonNegative);
-      expect(hereIndex < nearbyIndex, true);
-      expect(nearbyIndex < cityIndex, true);
+      // One short paragraph that leads with the bottom line and groups items.
+      expect(prompt, contains('ONE paragraph of 3 to 5 sentences, at most 90 words'));
+      expect(prompt, contains('No headers, no bullet points'));
+      expect(prompt, contains('The second sentence is the most important thing happening'));
+      expect(prompt, contains('Never list every earthquake'));
+      expect(prompt, isNot(contains('📍 At Your Location')));
+      expect(prompt, contains('The first sentence says what it is like if the resident steps outside right now'));
+      expect(prompt, contains('74°F (feels warm), Sunny, not raining right now'));
 
       expect(prompt, contains('Here Hazards (0-2.5 km): None'));
       expect(prompt, contains('Beverly Hills, CA'));

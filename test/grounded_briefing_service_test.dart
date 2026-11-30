@@ -68,7 +68,8 @@ void main() {
 
   test('model error is retried once, then the verified answer is shown', () async {
     final llm = ScriptedLlmService([
-      const LlmResult(text: 'Received empty response from model.', activeModel: 'test-model', isSuccess: false),
+      const LlmResult(
+          text: 'Received empty response from model.', activeModel: 'test-model', isSuccess: false, retryable: true),
       ok(good),
     ]);
     final result = await GroundedBriefingService(llm).generate(sample.facts);
@@ -78,14 +79,34 @@ void main() {
   });
 
   test('model error twice shows the plain item list with a friendly message', () async {
-    const empty = LlmResult(text: 'Received empty response from model.', activeModel: 'test-model', isSuccess: false);
+    const empty = LlmResult(
+        text: 'Received empty response from model.', activeModel: 'test-model', isSuccess: false, retryable: true);
     final llm = ScriptedLlmService([empty, empty, ok(good)]);
     final result = await GroundedBriefingService(llm).generate(sample.facts);
 
     expect(result.isFallback, true);
+    expect(result.isUnavailable, true);
     expect(llm.prompts.length, 2);
     expect(result.fallbackReason, GroundedBriefingService.unavailableReason);
     expect(result.fallbackReason, isNot(contains('empty response')));
+  });
+
+  test('a timeout is not retried, so the resident does not wait twice', () async {
+    final llm = ScriptedLlmService([
+      const LlmResult(text: 'AI response timed out.', activeModel: 'test-model', isSuccess: false),
+      ok(good),
+    ]);
+    final result = await GroundedBriefingService(llm).generate(sample.facts);
+
+    expect(llm.prompts.length, 1);
+    expect(result.isUnavailable, true);
+  });
+
+  test('failing the check twice is not "unavailable": the plain list is shown', () async {
+    final llm = ScriptedLlmService([ok(wrongMagnitude), ok(wrongMagnitude)]);
+    final result = await GroundedBriefingService(llm).generate(sample.facts);
+    expect(result.isFallback, true);
+    expect(result.isUnavailable, false);
   });
 
   test('no data at all skips the model and shows the plain list', () async {

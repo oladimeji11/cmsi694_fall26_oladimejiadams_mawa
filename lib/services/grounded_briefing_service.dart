@@ -30,6 +30,10 @@ class GroundedBriefingResult {
   /// Why the plain list is shown instead of AI text (null when [isFallback] is false).
   final String? fallbackReason;
 
+  /// True when the model could not be reached at all (as opposed to answering
+  /// and failing the check). The app then shows a short message, not the list.
+  final bool isUnavailable;
+
   const GroundedBriefingResult({
     required this.isFallback,
     required this.sentences,
@@ -37,6 +41,7 @@ class GroundedBriefingResult {
     required this.attempts,
     required this.activeModel,
     this.fallbackReason,
+    this.isUnavailable = false,
   });
 
   String get text => sentences.map((s) => s.text).join(' ');
@@ -55,7 +60,8 @@ class GroundedBriefingService {
   static const String unverifiedReason =
       "We couldn't verify the AI summary against the source data, so here is the data itself.";
   static const String unavailableReason =
-      "The AI summary isn't available right now, so here is the verified data itself.";
+      "Your AI briefing isn't available right now. The AI service is busy or slow, "
+      'so your weather, alerts, earthquakes and local news are shown below.';
 
   final LlmService _llm;
   final BriefingVerifier _verifier;
@@ -78,11 +84,12 @@ class GroundedBriefingService {
       model = result.activeModel;
 
       if (!result.isSuccess) {
-        // Model error (empty reply, timeout, offline...): try once more,
-        // then show the verified data.
+        // Model error. Try once more only if that can help (empty reply,
+        // busy). After a timeout the resident has already waited long enough.
         lastModelError = result.text;
         debugPrint('MAWA Briefing model error (attempt ${i + 1}): ${result.text}');
-        continue;
+        if (result.retryable) continue;
+        break;
       }
       lastModelError = null;
 
@@ -113,6 +120,7 @@ class GroundedBriefingService {
       attempts,
       model,
       lastModelError != null ? unavailableReason : unverifiedReason,
+      unavailable: lastModelError != null,
     );
   }
 
@@ -120,10 +128,12 @@ class GroundedBriefingService {
     SourceFactSet facts,
     List<BriefingAttempt> attempts,
     String model,
-    String reason,
-  ) {
+    String reason, {
+    bool unavailable = false,
+  }) {
     return GroundedBriefingResult(
       isFallback: true,
+      isUnavailable: unavailable,
       sentences: const [],
       facts: facts,
       attempts: attempts,

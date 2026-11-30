@@ -1,3 +1,4 @@
+import '../utils/weather_feel.dart';
 import 'earthquake.dart';
 import 'news_story.dart';
 import 'weather_alert.dart';
@@ -93,9 +94,16 @@ class SourceFactSet {
 
     if (weather != null) {
       final windNumbers = _numbersIn(weather.windSpeed);
+      // Plain-code feel and rain status so the briefing can say what it is
+      // like to step outside, using grounded words.
+      final feel = WeatherFeel.feelFor(weather.temperature, unit: weather.temperatureUnit);
+      final rainNow = WeatherFeel.isRainingNow(weather.shortForecast)
+          ? 'raining right now'
+          : 'not raining right now';
       final parts = <String>[
-        '${weather.temperature}°${weather.temperatureUnit}',
+        '${weather.temperature}°${weather.temperatureUnit} (feels $feel)',
         weather.shortForecast,
+        rainNow,
         'wind ${weather.windSpeed} ${weather.windDirection}'.trim(),
         if (weather.humidity != null) 'humidity ${weather.humidity}%',
         if (weather.precipitationChance != null)
@@ -115,7 +123,7 @@ class SourceFactSet {
               weather.precipitationChance!.toDouble(),
           },
         },
-        names: _wordsIn('${weather.shortForecast} ${weather.windDirection}'),
+        names: _wordsIn('${weather.shortForecast} ${weather.windDirection} feels $feel $rainNow'),
       ));
     }
 

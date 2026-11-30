@@ -10,18 +10,34 @@ class LlmResult {
   final String activeModel;
   final bool isSuccess;
 
+  /// True when trying again soon may help (empty reply, busy/5xx). False for
+  /// timeouts (the resident already waited), offline, bad or missing key.
+  final bool retryable;
+
   const LlmResult({
     required this.text,
     required this.activeModel,
     required this.isSuccess,
+    this.retryable = false,
   });
 }
 
 /// Service responsible for communicating with open-weight AI models via the OpenRouter Cloud API.
 class LlmService {
-  static const String modelName = 'openrouter/free';
-  static const String fallbackModelName = 'google/gemma-4-31b-it:free';
-  static const String providerName = 'OpenRouter Cloud API Gateway (Auto-Free Router)';
+  /// Primary model: Gemma 4 26B A4B, paid endpoint (fast, about $0.0003 per
+  /// briefing). The `:free` variants share a slow, rate-limited queue and
+  /// often time out or return empty replies.
+  static const String modelName = 'google/gemma-4-26b-a4b-it';
+
+  /// OpenRouter tries these in order, in the same request, if the primary
+  /// model is down: a paid Gemini model first, then a free Gemma model.
+  static const List<String> fallbackModels = [
+    'google/gemini-2.5-flash-lite',
+    'google/gemma-4-31b-it:free',
+  ];
+  static const String fallbackModelName = 'google/gemini-2.5-flash-lite';
+  static const String providerName = 'OpenRouter Cloud API Gateway (Gemma 4 with Gemini fallback)';
+  static const Duration requestTimeout = Duration(seconds: 30);
   static const String defaultTestPrompt =
       'Provide a 2-sentence plain-language environmental safety message for a resident in Los Angeles.';
 
@@ -36,7 +52,7 @@ class LlmService {
   /// Returns true if an OpenRouter API key was passed at build time via --dart-define.
   bool get hasApiKey => openRouterApiKey.isNotEmpty;
 
-  /// Sends a test prompt to OpenRouter's Auto-Free Router (with fallback) and returns the LlmResult.
+  /// Sends a prompt to OpenRouter (primary free model with fallbacks) and returns the LlmResult.
   Future<LlmResult> sendTestPrompt({
     String prompt = defaultTestPrompt,
     String? targetModel,
@@ -63,6 +79,7 @@ class LlmService {
 
       final body = json.encode({
         'model': modelToUse,
+        'models': [modelToUse, ...fallbackModels.where((m) => m != modelToUse)],
         'messages': [
           {
             'role': 'user',
@@ -73,7 +90,7 @@ class LlmService {
 
       final response = await _client
           .post(url, headers: headers, body: body)
-          .timeout(const Duration(seconds: 35));
+          .timeout(requestTimeout);
 
       if (response.statusCode == 200) {
         final jsonMap = json.decode(response.body) as Map<String, dynamic>;
@@ -105,6 +122,7 @@ class LlmService {
           text: 'Received empty response from model.',
           activeModel: returnedModel,
           isSuccess: false,
+          retryable: true,
         );
       } else if (response.statusCode == 429 && modelToUse != fallbackModelName) {
         debugPrint(
@@ -130,6 +148,7 @@ class LlmService {
           text: errorText,
           activeModel: modelToUse,
           isSuccess: false,
+          retryable: response.statusCode == 429 || response.statusCode >= 500,
         );
       }
     } on TimeoutException catch (_) {

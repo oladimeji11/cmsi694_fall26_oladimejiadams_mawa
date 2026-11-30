@@ -17,6 +17,12 @@ import '../services/news_service.dart';
 import '../services/news_summarizer.dart';
 import '../services/location_service.dart';
 import '../services/weather_service.dart';
+import '../utils/time_format.dart';
+import '../widgets/home/account_sheet.dart';
+import '../widgets/home/briefing_view.dart';
+import '../widgets/home/rows.dart';
+import '../widgets/home/section_list.dart';
+import '../widgets/home/sky_header.dart';
 import 'llm_test_screen.dart';
 import 'login_screen.dart';
 
@@ -72,6 +78,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// The card and the briefing use only the closest quakes
   /// (the service already sorts closest first).
   static const int maxEarthquakesShown = 5;
+  static const int maxNewsInBriefing = 3;
   List<Earthquake> get _closestQuakes => _earthquakes.take(maxEarthquakesShown).toList();
   bool _isEarthquakesLoading = false;
   String? _earthquakesError;
@@ -147,7 +154,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         weather: _weatherInfo,
         alerts: _activeAlerts,
         earthquakes: _closestQuakes,
-        news: _newsSummarized ? _newsStories : const [],
+        // The briefing gets the 3 most relevant stories; the News card shows all.
+        news: _newsSummarized ? _newsStories.take(maxNewsInBriefing).toList() : const [],
       );
 
       // Generate, check against the source data, retry once, or fall back to
@@ -164,6 +172,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             facts: result.facts,
             isFallback: result.isFallback,
             fallbackReason: result.fallbackReason,
+            isUnavailable: result.isUnavailable,
             activeModel: result.activeModel,
             timestamp: DateTime.now(),
             locationDisplay: _geocodedAddress ??
@@ -471,1038 +480,158 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-  Widget _buildBadge(String text, {Color? backgroundColor, Color? textColor}) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 4.0),
-      decoration: BoxDecoration(
-        color: backgroundColor ?? const Color(0xFFE6F0FB),
-        borderRadius: BorderRadius.circular(6.0),
-      ),
-      child: Text(
-        text,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          fontSize: 11.0,
-          fontWeight: FontWeight.w600,
-          color: textColor ?? Theme.of(context).colorScheme.primary,
-        ),
-      ),
+  Future<void> _logout() async {
+    await widget.authService.logout();
+    if (!mounted) return;
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(builder: (_) => LoginScreen(authService: widget.authService)),
     );
   }
 
-  /// AI text that passed the grounding check, with source chips after each sentence.
-  Widget _buildVerifiedBriefing(AiBriefing briefing) {
-    final bodyStyle =
-        Theme.of(context).textTheme.bodyMedium?.copyWith(height: 1.45);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+  void _openAiTest() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => LlmTestScreen(llmService: _llmService)),
+    );
+  }
+
+  String get _locationLine =>
+      _geocodedAddress ?? '${widget.userProfile.city}, ${widget.userProfile.state}';
+
+  Widget _buildTopBar() {
+    final theme = Theme.of(context);
+    return Row(
       children: [
-        for (final s in briefing.sentences)
-          Padding(
-            padding: EdgeInsets.only(top: s.isHeader ? 10.0 : 2.0, bottom: 2.0),
-            child: s.isHeader
-                ? Text(s.text, style: bodyStyle?.copyWith(fontWeight: FontWeight.bold))
-                : Text.rich(
-                    TextSpan(
-                      style: bodyStyle,
-                      children: [
-                        TextSpan(text: s.text),
-                        for (final source in s.sources.where((l) =>
-                            !l.endsWith(SourceFact.newsDisclaimer))) ...[
-                          const TextSpan(text: ' '),
-                          WidgetSpan(
-                            alignment: PlaceholderAlignment.middle,
-                            child: _buildSourceChip(source),
-                          ),
-                        ],
-                        // News items: outlet, time and link, labeled not official.
-                        for (final fact in s.factIds
-                            .map(briefing.facts.byId)
-                            .whereType<SourceFact>()
-                            .where((f) => f.kind == FactKind.news)) ...[
-                          const TextSpan(text: ' '),
-                          WidgetSpan(
-                            alignment: PlaceholderAlignment.middle,
-                            child: InkWell(
-                              onTap: fact.link == null ? null : () => _openStory(fact.link!),
-                              child: _buildBadge(
-                                '${fact.outletName} · ${fact.publishedAt != null ? _formatNewsTime(fact.publishedAt!) : ''} · ${SourceFact.newsDisclaimer} ↗',
-                                backgroundColor: const Color(0xFFFFF3E0),
-                                textColor: const Color(0xFFE65100),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
+        Text('MAWA',
+            style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700, letterSpacing: 1.2)),
+        const Spacer(),
+        AccountAvatar(
+          profile: widget.userProfile,
+          onTap: () => showAccountSheet(
+            context,
+            profile: widget.userProfile,
+            location: _geocodedAddress ??
+                '${widget.userProfile.city}, ${widget.userProfile.state}, ${widget.userProfile.country}',
+            onOpenAiTest: _openAiTest,
+            onLogout: _logout,
           ),
-        const SizedBox(height: 8),
-        Text(
-          'Sources: ${briefing.facts.sourceLabels.join(' · ')}',
-          style: Theme.of(context)
-              .textTheme
-              .bodySmall
-              ?.copyWith(color: Colors.grey.shade700),
         ),
       ],
     );
   }
 
-  /// Plain item list shown when the AI text could not be verified.
-  Widget _buildBriefingFallbackList(AiBriefing briefing) {
-    return Column(
+  Widget? _buildLocationNotice() {
+    if (!_isPermanentlyDenied) return null;
+    final theme = Theme.of(context);
+    return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          briefing.fallbackReason ??
-              "We couldn't verify the AI summary, so here is the data itself.",
-          style: Theme.of(context)
-              .textTheme
-              .bodySmall
-              ?.copyWith(color: Colors.grey.shade700),
-        ),
-        const SizedBox(height: 8),
-        if (briefing.facts.isEmpty)
-          const Text('No hazards or weather data reported.')
-        else
-          for (final fact in briefing.facts.facts)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4.0),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('•  '),
-                  Expanded(
-                    child: fact.kind == FactKind.news
-                        ? _buildNewsText(fact.displayText, fact.outletName ?? 'News',
-                            fact.publishedAt, fact.link)
-                        : Text(fact.displayText),
-                  ),
-                  const SizedBox(width: 8),
-                  if (fact.kind != FactKind.news) _buildSourceChip(fact.sourceLabel),
-                ],
+        const Icon(Icons.location_off_outlined, size: 20, color: Color(0xFFB54708)),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Location Access Blocked', style: theme.textTheme.titleSmall),
+              Text('Turn on location for MAWA in system settings to see conditions around you.',
+                  style: theme.textTheme.bodySmall),
+              TextButton.icon(
+                style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                onPressed: () async => _locationService.openAppSettings(),
+                icon: const Icon(Icons.settings_outlined, size: 18),
+                label: const Text('Open App Settings'),
               ),
-            ),
+            ],
+          ),
+        ),
       ],
     );
   }
 
-  /// A news item: text, outlet · time, link, and the "not official" label.
-  Widget _buildNewsText(String text, String outlet, DateTime? published, String? link) {
-    final small = Theme.of(context).textTheme.bodySmall;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(text),
-        const SizedBox(height: 4),
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
+  Widget _buildBriefingArea() {
+    final theme = Theme.of(context);
+    if (_isBriefingLoading) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        child: Row(
           children: [
-            _buildBadge(
-              SourceFact.newsDisclaimer,
-              backgroundColor: const Color(0xFFFFF3E0),
-              textColor: const Color(0xFFE65100),
-            ),
-            Text(
-              published != null
-                  ? '$outlet · ${_formatNewsTime(published)}'
-                  : outlet,
-              style: small?.copyWith(color: Colors.grey.shade700),
-            ),
-            if (link != null && link.isNotEmpty)
-              InkWell(
-                onTap: () => _openStory(link),
-                child: Text(
-                  'Read story',
-                  style: small?.copyWith(
-                    color: Theme.of(context).colorScheme.primary,
-                    decoration: TextDecoration.underline,
-                  ),
-                ),
-              ),
+            const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+            const SizedBox(width: 12),
+            Text('Writing your briefing…', style: theme.textTheme.bodyMedium),
           ],
         ),
-      ],
-    );
-  }
-
-  String _formatNewsTime(DateTime published) {
-    final local = published.toLocal();
-    final today = DateTime.now();
-    final sameDay = local.year == today.year && local.month == today.month && local.day == today.day;
-    final time = SourceFactSet.formatTime(local);
-    return sameDay ? 'Today $time' : '${SourceFactSet.weekdayName(local)} $time';
-  }
-
-  Widget _buildSourceChip(String source) {
-    return _buildBadge(
-      source,
-      backgroundColor: const Color(0xFFE6F0FB),
-      textColor: Theme.of(context).colorScheme.primary,
-    );
-  }
-
-  Widget _buildRingBadge(String ringTag) {
-    Color bg;
-    Color text;
-    if (ringTag == 'Here') {
-      bg = const Color(0xFFFFEBEE);
-      text = const Color(0xFFD32F2F);
-    } else if (ringTag == 'Nearby') {
-      bg = const Color(0xFFFFF3E0);
-      text = const Color(0xFFE65100);
-    } else {
-      bg = const Color(0xFFE6F0FB);
-      text = Theme.of(context).colorScheme.primary;
+      );
     }
-    return _buildBadge(ringTag, backgroundColor: bg, textColor: text);
+    if (_briefingError != null) {
+      return Text(_briefingError!, style: theme.textTheme.bodyMedium);
+    }
+    if (_aiBriefing != null) {
+      return BriefingView(
+        briefing: _aiBriefing!,
+        isLoading: _isBriefingLoading,
+        onRetry: _generateAiBriefing,
+        onOpenStory: _openStory,
+      );
+    }
+    return Text('Your briefing will appear once conditions around you have loaded.',
+        style: theme.textTheme.bodyMedium);
   }
 
   @override
   Widget build(BuildContext context) {
+    final small = Theme.of(context).textTheme.bodySmall;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('MAWA'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.smart_toy_outlined),
-            tooltip: 'AI Model Connection Test',
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => LlmTestScreen(llmService: _llmService),
-                ),
-              );
-            },
-          ),
-          IconButton(
-            icon: const Icon(Icons.logout),
-            tooltip: 'Log Out',
-            onPressed: () async {
-              await widget.authService.logout();
-              if (context.mounted) {
-                Navigator.pushReplacement(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => LoginScreen(authService: widget.authService),
-                  ),
-                );
-              }
-            },
-          ),
-        ],
-      ),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20.0),
+        padding: const EdgeInsets.only(bottom: 32),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Greeting Header
-            Text(
-              'Hello, ${widget.userProfile.firstName}!',
-              style: Theme.of(context).textTheme.headlineMedium,
+            SkyHeader(
+              topBar: _buildTopBar(),
+              greeting: '${greetingFor(DateTime.now())}, ${widget.userProfile.firstName}',
+              location: _locationLine,
+              weather: _weatherInfo,
+              weatherLoading: _isWeatherLoading,
+              weatherError: _weatherError,
+              notice: _buildLocationNotice(),
+              onRefreshBriefing: _isBriefingLoading ? null : _generateAiBriefing,
+              briefing: _buildBriefingArea(),
             ),
-            const SizedBox(height: 8),
-            Text(
-              'Dashboard',
-              style: Theme.of(context).textTheme.bodyLarge,
+            SectionList(
+              title: 'Alerts',
+              count: _activeAlerts.length,
+              isLoading: _isAlertsLoading,
+              error: _alertsError,
+              emptyText: 'No active alerts for your area',
+              rows: [for (final a in _activeAlerts) AlertRow(a)],
             ),
-            const SizedBox(height: 24),
-
-            // Location Access Blocked Banner
-            if (_isPermanentlyDenied) ...[
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16.0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.location_off_outlined,
-                            color: Theme.of(context).colorScheme.primary,
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            'Location Access Blocked',
-                            style: Theme.of(context).textTheme.titleSmall,
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Location access is blocked. Please enable location permissions in system settings.',
-                        style: Theme.of(context).textTheme.bodyMedium,
-                      ),
-                      const SizedBox(height: 16),
-                      ElevatedButton(
-                        onPressed: () async {
-                          await _locationService.openAppSettings();
-                        },
-                        style: ElevatedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 12),
-                        ),
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.settings_outlined, size: 18),
-                            SizedBox(width: 8),
-                            Flexible(
-                              child: Text(
-                                'Open App Settings',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 24),
-            ],
-
-            // 🤖 PROMINENT TOP CARD: AI Daily Safety Briefing
-            Card(
-              elevation: 2,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16.0),
-                side: BorderSide(
-                  color: Theme.of(context).colorScheme.primary.withOpacity(0.3),
-                  width: 1.5,
-                ),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(16.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Expanded(
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.smart_toy_outlined,
-                                color: Theme.of(context).colorScheme.primary,
-                              ),
-                              const SizedBox(width: 8),
-                              Flexible(
-                                child: Text(
-                                  'AI Daily Safety Briefing',
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .titleMedium
-                                      ?.copyWith(
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.refresh, size: 20),
-                          tooltip: 'Refresh Briefing',
-                          onPressed:
-                              _isBriefingLoading ? null : _generateAiBriefing,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.location_on_outlined,
-                          size: 15,
-                          color: Theme.of(context).colorScheme.primary,
-                        ),
-                        const SizedBox(width: 4),
-                        Expanded(
-                          child: Text(
-                            _geocodedAddress ??
-                                '${widget.userProfile.city}, ${widget.userProfile.state}',
-                            style: Theme.of(context)
-                                .textTheme
-                                .bodySmall
-                                ?.copyWith(
-                                  fontWeight: FontWeight.w600,
-                                  color: Theme.of(context).colorScheme.primary,
-                                ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const Divider(height: 24),
-                    if (_isBriefingLoading)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 24.0),
-                        child: Center(
-                          child: Column(
-                            children: [
-                              CircularProgressIndicator(),
-                              SizedBox(height: 12),
-                              Text('Generating AI Safety Briefing...'),
-                            ],
-                          ),
-                        ),
-                      )
-                    else if (_briefingError != null)
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(12.0),
-                        decoration: BoxDecoration(
-                          color: Colors.orange.shade50,
-                          borderRadius: BorderRadius.circular(8.0),
-                          border: Border.all(color: Colors.orange.shade200),
-                        ),
-                        child: Text(
-                          _briefingError!,
-                          style: TextStyle(color: Colors.orange.shade900),
-                        ),
-                      )
-                    else if (_aiBriefing != null) ...[
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(14.0),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF4F9FF),
-                          borderRadius: BorderRadius.circular(10.0),
-                          border: Border.all(color: const Color(0xFFCFE3F7)),
-                        ),
-                        child: _aiBriefing!.isFallback
-                            ? _buildBriefingFallbackList(_aiBriefing!)
-                            : _buildVerifiedBriefing(_aiBriefing!),
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Flexible(
-                            child: _aiBriefing!.isFallback
-                                ? _buildBadge(
-                                    'Source data only',
-                                    backgroundColor: const Color(0xFFFFF3E0),
-                                    textColor: const Color(0xFFE65100),
-                                  )
-                                : _buildBadge(
-                                    'Verified against source data · ${_aiBriefing!.activeModel}',
-                                    backgroundColor: const Color(0xFFE8F5E9),
-                                    textColor: const Color(0xFF2E7D32),
-                                  ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            'Updated ${_aiBriefing!.timestamp.hour}:${_aiBriefing!.timestamp.minute.toString().padLeft(2, '0')}',
-                            style: Theme.of(context)
-                                .textTheme
-                                .bodySmall
-                                ?.copyWith(color: Colors.grey.shade600),
-                          ),
-                        ],
-                      ),
-                    ] else
-                      SizedBox(
-                        width: double.infinity,
-                        child: ElevatedButton.icon(
-                          onPressed: _generateAiBriefing,
-                          icon: const Icon(Icons.auto_awesome, size: 18),
-                          label: const Text('Generate Safety Briefing'),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
+            SectionList(
+              title: 'Earthquakes',
+              subtitle: 'Last 7 days within 50 km',
+              count: _earthquakes.length,
+              isLoading: _isEarthquakesLoading,
+              error: _earthquakesError,
+              emptyText: 'No recent earthquakes near you',
+              rows: [for (final q in _closestQuakes) QuakeRow(q)],
+              footer: _earthquakes.length > maxEarthquakesShown
+                  ? Text(
+                      'Showing the $maxEarthquakesShown closest of ${_earthquakes.length} earthquakes in the last 7 days.',
+                      style: small)
+                  : null,
             ),
-            const SizedBox(height: 24),
-
-            // Current Weather Card
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.thermostat_outlined,
-                              color: Theme.of(context).colorScheme.primary,
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              'Current Weather',
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                          ],
-                        ),
-                        if (_isWeatherLoading)
-                          const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          ),
-                      ],
-                    ),
-                    const Divider(height: 20),
-                    if (_isWeatherLoading)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 24.0),
-                        child: Center(
-                          child: CircularProgressIndicator(),
-                        ),
-                      )
-                    else if (_weatherError != null)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 12.0),
-                        child: Text(
-                          _weatherError!,
-                          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                                color: Colors.orange.shade800,
-                              ),
-                        ),
-                      )
-                    else if (_weatherInfo != null) ...[
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.baseline,
-                        textBaseline: TextBaseline.alphabetic,
-                        children: [
-                          Text(
-                            '${_weatherInfo!.temperature}°${_weatherInfo!.temperatureUnit}',
-                            style: Theme.of(context)
-                                .textTheme
-                                .headlineLarge
-                                ?.copyWith(
-                                  fontWeight: FontWeight.bold,
-                                  color: Theme.of(context).colorScheme.primary,
-                                ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Text(
-                              _weatherInfo!.shortForecast,
-                              style: Theme.of(context).textTheme.titleMedium,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Row(
-                            children: [
-                              const Icon(Icons.air_outlined,
-                                  size: 16, color: Colors.grey),
-                              const SizedBox(width: 4),
-                              Text(
-                                '${_weatherInfo!.windSpeed} ${_weatherInfo!.windDirection}'
-                                    .trim(),
-                                style: Theme.of(context).textTheme.bodySmall,
-                              ),
-                            ],
-                          ),
-                          if (_weatherInfo!.humidity != null)
-                            Row(
-                              children: [
-                                const Icon(Icons.water_drop_outlined,
-                                    size: 16, color: Colors.grey),
-                                const SizedBox(width: 4),
-                                Text(
-                                  '${_weatherInfo!.humidity}%',
-                                  style: Theme.of(context).textTheme.bodySmall,
-                                ),
-                              ],
-                            ),
-                          if (_weatherInfo!.precipitationChance != null)
-                            Row(
-                              children: [
-                                const Icon(Icons.umbrella_outlined,
-                                    size: 16, color: Colors.grey),
-                                const SizedBox(width: 4),
-                                Text(
-                                  '${_weatherInfo!.precipitationChance}%',
-                                  style: Theme.of(context).textTheme.bodySmall,
-                                ),
-                              ],
-                            ),
-                        ],
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 24),
-
-            // Active Weather Alerts Card
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.warning_amber_rounded,
-                              color: Colors.orange.shade800,
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              'Active Weather Alerts',
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                          ],
-                        ),
-                        if (_isAlertsLoading)
-                          const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          ),
-                      ],
-                    ),
-                    const Divider(height: 20),
-                    if (_isAlertsLoading)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 24.0),
-                        child: Center(
-                          child: CircularProgressIndicator(),
-                        ),
-                      )
-                    else if (_alertsError != null)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 12.0),
-                        child: Text(
-                          _alertsError!,
-                          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                                color: Colors.orange.shade800,
-                              ),
-                        ),
-                      )
-                    else if (_activeAlerts.isEmpty)
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.check_circle_outline,
-                            color: Colors.green.shade700,
-                            size: 20,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'No active alerts for your area',
-                              style: Theme.of(context).textTheme.bodyMedium,
-                            ),
-                          ),
-                        ],
-                      )
-                    else
-                      ListView.separated(
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        itemCount: _activeAlerts.length,
-                        separatorBuilder: (_, __) => const Divider(height: 24),
-                        itemBuilder: (context, index) {
-                          final alert = _activeAlerts[index];
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Wrap(
-                                spacing: 8.0,
-                                runSpacing: 4.0,
-                                children: [
-                                  _buildBadge(
-                                    'City-wide',
-                                    backgroundColor: const Color(0xFFE6F0FB),
-                                    textColor:
-                                        Theme.of(context).colorScheme.primary,
-                                  ),
-                                  _buildBadge(
-                                    'for your information',
-                                    backgroundColor: const Color(0xFFF4F9FF),
-                                    textColor: const Color(0xFF5B7A99),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 8),
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      alert.event,
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .titleSmall
-                                          ?.copyWith(
-                                            fontWeight: FontWeight.bold,
-                                          ),
-                                    ),
-                                  ),
-                                  _buildBadge(
-                                    alert.severity,
-                                    backgroundColor: Colors.orange.shade100,
-                                    textColor: Colors.orange.shade900,
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                'Area: ${alert.areaDesc}',
-                                style: Theme.of(context).textTheme.bodySmall,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              if (alert.expires != null) ...[
-                                const SizedBox(height: 4),
-                                Text(
-                                  'Expires: ${alert.expires!.toLocal()}',
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .bodySmall
-                                      ?.copyWith(
-                                        color: Colors.grey.shade600,
-                                      ),
-                                ),
-                              ],
-                            ],
-                          );
-                        },
-                      ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 24),
-
-            // Recent Earthquakes Card
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.radar_outlined,
-                              color: Colors.deepOrange.shade800,
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              'Recent Earthquakes',
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                          ],
-                        ),
-                        if (_isEarthquakesLoading)
-                          const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          ),
-                      ],
-                    ),
-                    const Divider(height: 20),
-                    if (_isEarthquakesLoading)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 24.0),
-                        child: Center(
-                          child: CircularProgressIndicator(),
-                        ),
-                      )
-                    else if (_earthquakesError != null)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 12.0),
-                        child: Text(
-                          _earthquakesError!,
-                          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                                color: Colors.orange.shade800,
-                              ),
-                        ),
-                      )
-                    else if (_earthquakes.isEmpty)
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.check_circle_outline,
-                            color: Colors.green.shade700,
-                            size: 20,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'No recent earthquakes near you',
-                              style: Theme.of(context).textTheme.bodyMedium,
-                            ),
-                          ),
-                        ],
-                      )
-                    else ...[
-                      ListView.separated(
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        itemCount: _closestQuakes.length,
-                        separatorBuilder: (_, __) => const Divider(height: 20),
-                        itemBuilder: (context, index) {
-                          final quake = _closestQuakes[index];
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Row(
-                                    children: [
-                                      _buildRingBadge(quake.ringTag),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        'M ${quake.magnitude.toStringAsFixed(1)}',
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .titleSmall
-                                            ?.copyWith(
-                                              fontWeight: FontWeight.bold,
-                                            ),
-                                      ),
-                                    ],
-                                  ),
-                                  Text(
-                                    '${quake.distanceKm.toStringAsFixed(1)} km away',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodySmall
-                                        ?.copyWith(
-                                          fontWeight: FontWeight.w600,
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .primary,
-                                        ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                quake.place,
-                                style: Theme.of(context).textTheme.bodySmall,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                '${quake.time.month}/${quake.time.day}/${quake.time.year} ${quake.time.hour}:${quake.time.minute.toString().padLeft(2, '0')}',
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .bodySmall
-                                    ?.copyWith(
-                                      color: Colors.grey.shade600,
-                                    ),
-                              ),
-                            ],
-                          );
-                        },
-                      ),
-                      if (_earthquakes.length > maxEarthquakesShown)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 12.0),
-                          child: Text(
-                            'Showing the $maxEarthquakesShown closest of ${_earthquakes.length} earthquakes in the last 7 days.',
-                            style: Theme.of(context)
-                                .textTheme
-                                .bodySmall
-                                ?.copyWith(color: Colors.grey.shade700),
-                          ),
-                        ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 24),
-
-            // Local News by Ring Card
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(Icons.newspaper_outlined, color: Colors.indigo.shade700),
-                        const SizedBox(width: 8),
-                        Text(
-                          'Local News Near You',
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'News reports from the last 24 hours that name a place near you. '
-                      'Not official data.',
-                      style: Theme.of(context)
-                          .textTheme
-                          .bodySmall
-                          ?.copyWith(color: Colors.grey.shade700),
-                    ),
-                    const SizedBox(height: 12),
-                    if (_isNewsLoading)
-                      const Center(child: CircularProgressIndicator())
-                    else if (_newsError != null)
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(12.0),
-                        decoration: BoxDecoration(
-                          color: Colors.orange.shade50,
-                          borderRadius: BorderRadius.circular(8.0),
-                          border: Border.all(color: Colors.orange.shade200),
-                        ),
-                        child: Text(
-                          _newsError!,
-                          style: TextStyle(color: Colors.orange.shade900),
-                        ),
-                      )
-                    else if (_newsStories.isEmpty)
-                      const Text('No local news stories mention places near you right now.')
-                    else
-                      for (final story in _newsStories)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 8.0),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 4,
-                                children: [
-                                  _buildRingBadge(story.ringTag ?? 'City-wide'),
-                                  if (story.matchedPlace != null)
-                                    _buildBadge(story.matchedPlace!),
-                                ],
-                              ),
-                              const SizedBox(height: 6),
-                              _buildNewsText(
-                                story.summary ?? story.title,
-                                story.outlet,
-                                story.published,
-                                story.link,
-                              ),
-                            ],
-                          ),
-                        ),
-                    if (_newsFailedOutlets.isNotEmpty && _newsError == null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 8.0),
-                        child: Text(
-                          "Couldn't reach ${_newsFailedOutlets.join(' or ')} this time.",
-                          style: Theme.of(context)
-                              .textTheme
-                              .bodySmall
-                              ?.copyWith(color: Colors.orange.shade900),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 24),
-
-            // Profile Info Card
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(Icons.person_outline,
-                            color: Theme.of(context).colorScheme.primary),
-                        const SizedBox(width: 8),
-                        Text(
-                          'Account Profile',
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                      ],
-                    ),
-                    const Divider(height: 20),
-                    Row(
-                      children: [
-                        const Icon(Icons.badge_outlined,
-                            size: 18, color: Colors.grey),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            '${widget.userProfile.firstName} ${widget.userProfile.lastName}',
-                            style: Theme.of(context)
-                                .textTheme
-                                .bodyMedium
-                                ?.copyWith(
-                                  fontWeight: FontWeight.w600,
-                                ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        const Icon(Icons.email_outlined,
-                            size: 18, color: Colors.grey),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            widget.userProfile.email,
-                            style: Theme.of(context).textTheme.bodyMedium,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        const Icon(Icons.location_on_outlined,
-                            size: 18, color: Colors.grey),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            _geocodedAddress ??
-                                '${widget.userProfile.city}, ${widget.userProfile.state}, ${widget.userProfile.country}',
-                            style: Theme.of(context).textTheme.bodyMedium,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
+            SectionList(
+              title: 'Local news',
+              subtitle: 'Last 24 hours, naming places near you. News reports, not official data.',
+              count: _newsStories.length,
+              isLoading: _isNewsLoading,
+              error: _newsError,
+              emptyText: 'No local news stories mention places near you right now.',
+              rows: [for (final n in _newsStories) NewsRow(n, onOpen: _openStory)],
+              footer: _newsFailedOutlets.isNotEmpty && _newsError == null
+                  ? Text("Couldn't reach ${_newsFailedOutlets.join(' or ')} this time.",
+                      style: small?.copyWith(color: const Color(0xFFB54708)))
+                  : null,
             ),
           ],
         ),

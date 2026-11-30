@@ -90,7 +90,10 @@ void main() {
     await tester.tap(loginButton);
     await tester.pumpAndSettle();
 
-    expect(find.text('Hello, David!'), findsOneWidget);
+    expect(find.textContaining(', David'), findsOneWidget);
+    // Email is shown in the account sheet.
+    await tester.tap(find.byTooltip('Account'));
+    await tester.pumpAndSettle();
     expect(find.text('david@example.com'), findsOneWidget);
     expect(authService.isSessionActive, true);
   });

@@ -280,7 +280,8 @@ class BriefingVerifier {
 
   String _stripTags(String s) => s
       .replaceAll(_tagGroup, '')
-      .replaceAll(RegExp(r'\s+([.,!?;:])'), r'$1')
+      // replaceAllMapped: Dart's replaceAll does not expand "\$1".
+      .replaceAllMapped(RegExp(r'\s+([.,!?;:])'), (m) => m.group(1)!)
       .replaceAll(RegExp(r'\s{2,}'), ' ')
       .trim();
 

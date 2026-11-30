@@ -52,6 +52,34 @@ void main() {
     });
   });
 
+  group('One-paragraph briefings', () {
+    final sample3 = groundingSamples[2]; // three quakes, one per ring
+
+    test('displayed text never contains "\$1" (Dart replaceAll regression)', () {
+      final result = verifier.verify(
+          'It is 65°F and Partly Cloudy . [W1] Three earthquakes were recorded , the largest magnitude 4.0. [Q1, Q2, Q3]',
+          sample3.facts);
+      expect(result.text, isNot(contains(r'$1')));
+      expect(result.text, 'It is 65°F and Partly Cloudy. Three earthquakes were recorded, the largest magnitude 4.0.');
+    });
+
+    test('a grouped paragraph passes the check', () {
+      final result = verifier.verify(
+          'Three small earthquakes shook the area since early morning, the largest a magnitude 4.0 about 33 km away near Malibu, CA. [Q1, Q2, Q3] '
+          'One was close, about 2 km from you near Culver City, CA. [Q1] '
+          'Otherwise it is a Partly Cloudy 65°F. [W1]',
+          sample3.facts);
+      expect(result.passed, true, reason: result.issues.join('\n'));
+      expect(result.issues, isEmpty);
+    });
+
+    test('a wrong count or a made-up "largest" magnitude in a grouped sentence still fails', () {
+      expect(verifier.verify('Four earthquakes were recorded nearby. [Q1, Q2, Q3]', sample3.facts).passed, false);
+      expect(verifier.verify('Three earthquakes hit, the largest magnitude 4.6. [Q1, Q2, Q3]', sample3.facts).passed,
+          false);
+    });
+  });
+
   group('Long NWS alert area lists', () {
     const areaDesc = 'Cuyama Valley; Catalina and Santa Barbara Islands; Santa Clarita Valley; '
         'Malibu Coast; Los Angeles County Beaches; Palos Verdes Hills; '

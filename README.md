@@ -8,7 +8,8 @@ MAWA (More Than A Weather App) is a location-aware environmental intelligence An
 
 MAWA integrates with open-weight AI models to summarize environmental hazards into plain-language safety guidance:
 
-* **AI Model Name**: `google/gemma-4-31b-it:free` (Google Gemma 4 31B Instruct)
+* **AI Model Name**: `google/gemma-4-26b-a4b-it` (Google Gemma 4 26B A4B Instruct, paid endpoint, about $0.0003 per briefing)
+* **Fallback Models**: `google/gemini-2.5-flash-lite`, then `google/gemma-4-31b-it:free` (OpenRouter tries them in the same request)
 * **API Provider & Location**: OpenRouter Cloud API Gateway (`https://openrouter.ai/api/v1/chat/completions`)
 * **Privacy & Security**: Test prompts contain zero personal user information.
 
@@ -50,7 +51,7 @@ flutter run --dart-define=OPENROUTER_API_KEY=sk-or-v1-your-actual-api-key-here
 * **National Weather Service (NWS) 2-Step Pipeline**: Fetches live temperature, weather conditions, wind speed/direction, relative humidity, and precipitation probability via `http`.
 * **NWS Active Weather Alerts**: Displays active hazard warnings tagged with **"City-wide"** and **"for your information"** badges, or reassures users with *"No active alerts for your area"*.
 * **USGS Earthquakes by Ring**: Queries seismic events within 50 km (last 7 days, magnitude ≥ 2.5), calculates geodesic distance in km, sorts quakes closest-first, and tags them by closeness ring (**`Here`** ≤2.5 km, **`Nearby`** ≤15 km, **`City-wide`** >15 km).
-* **AI Model Connection Test Screen**: Developer test screen (`LlmTestScreen`) verifying connection to `google/gemma-4-31b:free` via OpenRouter.
+* **AI Model Connection Test Screen**: Developer test screen (`LlmTestScreen`) verifying the connection to the AI model via OpenRouter.
 * **Briefing Grounded in Verified Data**: The AI briefing may use only tagged NWS/USGS facts. An on-device check verifies every magnitude, distance, time and alert name, removes sentences that name places or news stories not in the data, and regenerates once on failure. After two failed checks the app shows the plain item list. Every item shows its source (USGS, NWS or news outlet). Results for five sample data sets are in [`docs/grounding_check_results.md`](docs/grounding_check_results.md).
 * **Local News by Ring**: Fetches the last 24 hours of stories from the KTLA and LA Times (California) RSS feeds. Plain code matches each story to a fixed list of about 80 LA-area places with coordinates, and the place's distance from the resident sets the ring (Here ≤2.5 km, Nearby ≤15 km, City-wide ≤50 km). Unmatched stories are dropped. One batched model call writes one sentence per story from its headline and description only, and a summary that names a place (or number) not in the story is dropped. News items show the outlet, time, a link and the label **"News report, not official"**, and are passed to the briefing as another source. If the feeds are unreachable, a clear message is shown and the app keeps working.
 

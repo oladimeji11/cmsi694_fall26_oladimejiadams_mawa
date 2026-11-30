@@ -77,7 +77,49 @@ class NewsRingMatcher {
       final ring = order[a.ringTag]!.compareTo(order[b.ringTag]!);
       return ring != 0 ? ring : b.published.compareTo(a.published);
     });
-    return matched.take(maxStories).toList();
+
+    // Drop stories that repeat one already kept (e.g. two outlets covering
+    // the same evacuation warning).
+    final kept = <NewsStory>[];
+    for (final s in matched) {
+      if (kept.any((k) => isDuplicate(k.title, s.title))) continue;
+      kept.add(s);
+    }
+    return kept.take(maxStories).toList();
+  }
+
+  static const Set<String> _stopWords = {
+    'a', 'an', 'the', 'and', 'or', 'of', 'in', 'on', 'at', 'to', 'for', 'as',
+    'by', 'with', 'from', 'after', 'ahead', 'again', 'is', 'are', 'was', 'be',
+    'more', 'new', 'what', 'how', 'why', 'you', 'your', 'its', 'it', 'this',
+    'that', 'into', 'over', 'up', 'out', 'under', 'near', 'reported', 'report',
+    'says', 'said', 'officials', 'county', 'socal', 'california', 'southern', 'area',
+  };
+
+  /// Words from place names. Sharing a place doesn't make two stories the same.
+  static final Set<String> _placeWords = {
+    for (final p in laPlaces)
+      for (final n in p.allNames)
+        ...RegExp(r'[a-z0-9]+').allMatches(n.toLowerCase().replaceAll('.', '')).map((m) => m.group(0)!),
+  };
+
+  static Set<String> _keyWords(String title) => RegExp(r"[a-z0-9]+")
+      .allMatches(title.toLowerCase().replaceAll('.', ''))
+      .map((m) => m.group(0)!)
+      .where((w) => !_placeWords.contains(w))
+      // Light stemming so "warning"/"warnings" and "scar"/"scars" match.
+      .map((w) => w.length > 4 && w.endsWith('s') ? w.substring(0, w.length - 1) : w)
+      .where((w) => !_stopWords.contains(w) && w.length > 2)
+      .toSet();
+
+  /// True when two headlines share at least half of the shorter one's key
+  /// words (ignoring place names and filler words).
+  static bool isDuplicate(String a, String b) {
+    final wa = _keyWords(a), wb = _keyWords(b);
+    if (wa.isEmpty || wb.isEmpty) return false;
+    final shared = wa.intersection(wb).length;
+    final smaller = wa.length < wb.length ? wa.length : wb.length;
+    return shared / smaller >= 0.5;
   }
 
   static String ringFor(double km) {

@@ -34,8 +34,10 @@ void main() {
 
       final service = LlmService(client: mockClient);
 
-      expect(LlmService.modelName, 'openrouter/free');
-      expect(LlmService.providerName, 'OpenRouter Cloud API Gateway (Auto-Free Router)');
+      expect(LlmService.modelName, 'google/gemma-4-26b-a4b-it');
+      expect(LlmService.modelName, isNot(endsWith(':free')));
+      expect(LlmService.fallbackModels, isNotEmpty);
+      expect(LlmService.providerName, contains('OpenRouter'));
     });
 
     test('LlmService handles HTTP 401 unauthorized response gracefully', () async {

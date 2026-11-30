@@ -88,7 +88,10 @@ void main() {
     await tester.pumpAndSettle();
 
     // Verify user is navigated to HomeScreen with hello message and email displayed
-    expect(find.text('Hello, Alex!'), findsOneWidget);
+    expect(find.textContaining(', Alex'), findsOneWidget);
+    // Email is shown in the account sheet.
+    await tester.tap(find.byTooltip('Account'));
+    await tester.pumpAndSettle();
     expect(find.text('alex@example.com'), findsOneWidget);
     expect(find.text('Los Angeles, California, US'), findsOneWidget);
     expect(authService.hasSavedProfile, true);

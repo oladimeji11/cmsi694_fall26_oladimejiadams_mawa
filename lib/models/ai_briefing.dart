@@ -11,6 +11,10 @@ class AiBriefing {
   final SourceFactSet facts;
   final bool isFallback;
   final String? fallbackReason;
+
+  /// The model could not be reached: show a short message and Try again,
+  /// not the item list (the data cards below already show everything).
+  final bool isUnavailable;
   final String activeModel;
   final DateTime timestamp;
   final String locationDisplay;
@@ -20,6 +24,7 @@ class AiBriefing {
     required this.facts,
     required this.isFallback,
     this.fallbackReason,
+    this.isUnavailable = false,
     required this.activeModel,
     required this.timestamp,
     required this.locationDisplay,

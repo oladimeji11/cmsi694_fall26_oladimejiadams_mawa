@@ -8,6 +8,9 @@ class WeatherInfo {
   final int? humidity;
   final int? precipitationChance;
 
+  /// False at night (from the NWS period), used to tint the header.
+  final bool isDaytime;
+
   const WeatherInfo({
     required this.temperature,
     this.temperatureUnit = 'F',
@@ -16,6 +19,7 @@ class WeatherInfo {
     required this.windDirection,
     this.humidity,
     this.precipitationChance,
+    this.isDaytime = true,
   });
 
   /// Factory constructor to parse NWS period JSON (from forecastHourly endpoint).
@@ -40,6 +44,7 @@ class WeatherInfo {
       windDirection: (json['windDirection'] as String?) ?? '',
       humidity: parsedHumidity,
       precipitationChance: parsedPrecipitation,
+      isDaytime: (json['isDaytime'] as bool?) ?? true,
     );
   }
 }
