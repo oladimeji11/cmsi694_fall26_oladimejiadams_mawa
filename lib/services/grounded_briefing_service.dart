@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import '../models/source_fact.dart';
 import 'briefing_prompt_builder.dart';
 import 'briefing_verifier.dart';
@@ -50,6 +52,11 @@ class GroundedBriefingResult {
 class GroundedBriefingService {
   static const int maxAttempts = 2;
 
+  static const String unverifiedReason =
+      "We couldn't verify the AI summary against the source data, so here is the data itself.";
+  static const String unavailableReason =
+      "The AI summary isn't available right now, so here is the verified data itself.";
+
   final LlmService _llm;
   final BriefingVerifier _verifier;
 
@@ -65,13 +72,19 @@ class GroundedBriefingService {
     var model = LlmService.modelName;
     var prompt = BriefingPromptBuilder.buildGroundedPrompt(facts);
 
+    String? lastModelError;
     for (var i = 0; i < maxAttempts; i++) {
       final result = await _llm.sendTestPrompt(prompt: prompt);
       model = result.activeModel;
 
       if (!result.isSuccess) {
-        return _fallback(facts, attempts, model, result.text);
+        // Model error (empty reply, timeout, offline...): try once more,
+        // then show the verified data.
+        lastModelError = result.text;
+        debugPrint('MAWA Briefing model error (attempt ${i + 1}): ${result.text}');
+        continue;
       }
+      lastModelError = null;
 
       final verification = _verifier.verify(result.text, facts);
       attempts.add(BriefingAttempt(
@@ -99,7 +112,7 @@ class GroundedBriefingService {
       facts,
       attempts,
       model,
-      "We couldn't verify the AI summary against the source data, so here is the data itself.",
+      lastModelError != null ? unavailableReason : unverifiedReason,
     );
   }
 

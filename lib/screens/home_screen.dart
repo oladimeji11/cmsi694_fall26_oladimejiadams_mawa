@@ -68,6 +68,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   String? _alertsError;
 
   List<Earthquake> _earthquakes = [];
+
+  /// The card and the briefing use only the closest quakes
+  /// (the service already sorts closest first).
+  static const int maxEarthquakesShown = 5;
+  List<Earthquake> get _closestQuakes => _earthquakes.take(maxEarthquakesShown).toList();
   bool _isEarthquakesLoading = false;
   String? _earthquakesError;
 
@@ -141,7 +146,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final facts = SourceFactSet.from(
         weather: _weatherInfo,
         alerts: _activeAlerts,
-        earthquakes: _earthquakes,
+        earthquakes: _closestQuakes,
         news: _newsSummarized ? _newsStories : const [],
       );
 
@@ -1258,14 +1263,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           ),
                         ],
                       )
-                    else
+                    else ...[
                       ListView.separated(
                         shrinkWrap: true,
                         physics: const NeverScrollableScrollPhysics(),
-                        itemCount: _earthquakes.length,
+                        itemCount: _closestQuakes.length,
                         separatorBuilder: (_, __) => const Divider(height: 20),
                         itemBuilder: (context, index) {
-                          final quake = _earthquakes[index];
+                          final quake = _closestQuakes[index];
                           return Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -1323,6 +1328,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           );
                         },
                       ),
+                      if (_earthquakes.length > maxEarthquakesShown)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 12.0),
+                          child: Text(
+                            'Showing the $maxEarthquakesShown closest of ${_earthquakes.length} earthquakes in the last 7 days.',
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(color: Colors.grey.shade700),
+                          ),
+                        ),
+                    ],
                   ],
                 ),
               ),

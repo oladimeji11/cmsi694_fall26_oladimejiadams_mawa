@@ -127,7 +127,7 @@ class SourceFactSet {
         source: FactSource.nws,
         kind: FactKind.alert,
         ringTag: 'City-wide',
-        displayText: '${a.event} (${a.severity} severity) for ${a.areaDesc}$until',
+        displayText: '${a.event} (${a.severity} severity) for ${shortAreas(a.areaDesc)}$until',
         times: {if (a.expires != null) formatTime(a.expires!.toLocal())},
         names: _wordsIn('${a.event} ${a.severity} ${a.areaDesc}'),
       ));
@@ -207,6 +207,21 @@ class SourceFactSet {
 
   /// Distinct source labels in this set, e.g. `{NWS, USGS}`.
   Set<String> get sourceLabels => {for (final f in facts) f.sourceLabel};
+
+  /// NWS alerts can list dozens of zones. Show at most [max], Los Angeles
+  /// zones first, then "+ N more areas".
+  static String shortAreas(String areaDesc, {int max = 3}) {
+    final areas = areaDesc
+        .split(';')
+        .map((a) => a.trim())
+        .where((a) => a.isNotEmpty)
+        .toList();
+    if (areas.length <= max) return areas.join('; ');
+    final la = areas.where((a) => a.contains('Los Angeles')).toList();
+    final shown = [...la, ...areas.where((a) => !la.contains(a))].take(max).toList();
+    final more = areas.length - shown.length;
+    return '${shown.join('; ')} + $more more area${more == 1 ? '' : 's'}';
+  }
 
   /// Formats a time as `h:mm AM` (e.g. `3:15 PM`). Shared by the prompt and the check.
   static String formatTime(DateTime t) {

@@ -66,16 +66,26 @@ void main() {
     expect(result.fallbackReason, contains("couldn't verify"));
   });
 
-  test('model error shows the plain item list without retrying', () async {
+  test('model error is retried once, then the verified answer is shown', () async {
     final llm = ScriptedLlmService([
-      const LlmResult(text: 'Network connection offline or unreachable.',
-          activeModel: 'test-model', isSuccess: false),
+      const LlmResult(text: 'Received empty response from model.', activeModel: 'test-model', isSuccess: false),
+      ok(good),
     ]);
     final result = await GroundedBriefingService(llm).generate(sample.facts);
 
+    expect(result.isFallback, false);
+    expect(llm.prompts.length, 2);
+  });
+
+  test('model error twice shows the plain item list with a friendly message', () async {
+    const empty = LlmResult(text: 'Received empty response from model.', activeModel: 'test-model', isSuccess: false);
+    final llm = ScriptedLlmService([empty, empty, ok(good)]);
+    final result = await GroundedBriefingService(llm).generate(sample.facts);
+
     expect(result.isFallback, true);
-    expect(llm.prompts.length, 1);
-    expect(result.fallbackReason, contains('offline'));
+    expect(llm.prompts.length, 2);
+    expect(result.fallbackReason, GroundedBriefingService.unavailableReason);
+    expect(result.fallbackReason, isNot(contains('empty response')));
   });
 
   test('no data at all skips the model and shows the plain list', () async {

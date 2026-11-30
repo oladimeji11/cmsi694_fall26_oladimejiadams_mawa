@@ -794,4 +794,42 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  testWidgets('Recent Earthquakes shows at most the 5 closest, with a note', (tester) async {
+    final quakes = [
+      for (var i = 0; i < 8; i++)
+        Earthquake(
+          magnitude: 2.5 + i / 10,
+          place: 'Quake $i',
+          time: DateTime.now(),
+          latitude: 34.0,
+          longitude: -118.3,
+          depth: 5.0,
+          distanceKm: 20.0 + i,
+          ringTag: 'City-wide',
+        ),
+    ];
+    final llm = FakeLlmService();
+    await tester.pumpWidget(buildTestableWidget(HomeScreen(
+      userProfile: testProfile,
+      authService: authService,
+      locationService: FakeLocationService(currentStatus: LocationPermission.whileInUse),
+      weatherService: FakeWeatherService(),
+      earthquakeService: FakeEarthquakeService(mockEarthquakes: quakes),
+      llmService: llm,
+      newsService: FakeNewsService(),
+    )));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.textContaining('Showing the 5 closest'), 300,
+        scrollable: find.byType(Scrollable).first);
+
+    expect(find.text('M 2.5'), findsOneWidget);
+    expect(find.text('M 2.9'), findsOneWidget);
+    expect(find.text('M 3.0'), findsNothing);
+    expect(find.text('Showing the 5 closest of 8 earthquakes in the last 7 days.'), findsOneWidget);
+
+    final briefingPrompt = llm.prompts.firstWhere((p) => p.contains('--- DATA ---'));
+    expect(briefingPrompt, contains('[Q5]'));
+    expect(briefingPrompt, isNot(contains('[Q6]')));
+  });
 }

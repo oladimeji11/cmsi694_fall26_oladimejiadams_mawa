@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mawa_app/models/source_fact.dart';
+import 'package:mawa_app/models/weather_alert.dart';
 import 'package:mawa_app/services/briefing_verifier.dart';
 
 import 'fixtures/grounding_report.dart';
@@ -47,6 +49,30 @@ void main() {
             'Live model results are in `docs/grounding_check_live_results.md`.',
         rows: rows,
       ));
+    });
+  });
+
+  group('Long NWS alert area lists', () {
+    const areaDesc = 'Cuyama Valley; Catalina and Santa Barbara Islands; Santa Clarita Valley; '
+        'Malibu Coast; Los Angeles County Beaches; Palos Verdes Hills; '
+        'Los Angeles County Inland Coast including Downtown Los Angeles; Western San Fernando Valley';
+
+    test('alert text shows at most 3 areas, Los Angeles first, then a count', () {
+      expect(
+        SourceFactSet.shortAreas(areaDesc),
+        'Los Angeles County Beaches; Los Angeles County Inland Coast including Downtown Los Angeles; '
+        'Cuyama Valley + 5 more areas',
+      );
+      expect(SourceFactSet.shortAreas('Malibu Coast; Palos Verdes Hills'), 'Malibu Coast; Palos Verdes Hills');
+    });
+
+    test('areas hidden from the text can still be named in the briefing', () {
+      final facts = SourceFactSet.from(alerts: [
+        const WeatherAlert(event: 'Flood Watch', severity: 'Severe', areaDesc: areaDesc),
+      ]);
+      expect(facts.byId('A1')!.displayText, contains('+ 5 more areas'));
+      final result = verifier.verify('A Flood Watch covers the Santa Clarita Valley. [A1]', facts);
+      expect(result.passed, true, reason: result.issues.join('\n'));
     });
   });
 

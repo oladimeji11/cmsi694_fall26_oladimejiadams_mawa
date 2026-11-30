@@ -90,6 +90,17 @@ class LlmService {
             );
           }
         }
+        // The free router sometimes returns no text (e.g. a reasoning model
+        // used its whole budget thinking). Try the fallback model once.
+        if (modelToUse != fallbackModelName) {
+          debugPrint(
+            'MAWA OpenRouter empty response from $returnedModel. Retrying with fallback model $fallbackModelName...',
+          );
+          return await sendTestPrompt(
+            prompt: prompt,
+            targetModel: fallbackModelName,
+          );
+        }
         return LlmResult(
           text: 'Received empty response from model.',
           activeModel: returnedModel,
