@@ -2,6 +2,9 @@
     <!-- Location Permissions required for local hazard & weather intelligence -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- Network access for NWS, USGS, news feeds and OpenRouter in release builds
+         (debug/profile manifests already declare it for Flutter tooling). -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:label="mawa_app"
