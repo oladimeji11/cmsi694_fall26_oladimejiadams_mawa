@@ -90,6 +90,8 @@ class BriefingVerifier {
       r'\b([A-Za-z]+)\s+(warning|watch|advisory|statement)s?\b',
       caseSensitive: false);
   static final _capitalWord = RegExp(r"\b(?:[A-Z][a-z][A-Za-z'’-]*|[A-Z]{2,})\b");
+  /// Sentence break: end punctuation + space, but not after "L.A.", "St." etc.
+  static final _sentenceBreak = RegExp(r'(?<=[.!?])(?<!\b[A-Z]\.)(?<!\b(?:St|Mt|Dr|Ave|Blvd|Jr|Sr|Mr|Mrs|Ms|No)\.)\s+');
   static final _inlineHeader = RegExp(
       r'^(.*?(?:At Your Location|In Your Nearby Area|Across Your City(?: \(for your information\))?))\s*[:\-–—]\s*(.+)$');
   static final _placeAfterWord = RegExp(
@@ -247,7 +249,7 @@ class BriefingVerifier {
         out.add(inline.group(1)!);
         l = inline.group(2)!.trim();
       }
-      for (var part in l.split(RegExp(r'(?<=[.!?])\s+'))) {
+      for (var part in l.split(_sentenceBreak)) {
         final lead = _leadingTags.firstMatch(part);
         if (lead != null && out.isNotEmpty && _asHeader(out.last) == null) {
           out[out.length - 1] = '${out.last} ${lead.group(0)!.trim()}';
@@ -333,7 +335,9 @@ class BriefingVerifier {
       final n = _countWords[m.group(1)!.toLowerCase()]!;
       final noun = m.group(2)!.toLowerCase();
       final isQuake = RegExp(r'quake|tremor').hasMatch(noun);
-      final ok = isQuake ? quakeCounts.contains(n) : (n == 0 || n == alertCount);
+      final inNews = facts.facts.any((f) =>
+          f.kind == FactKind.news && f.sourceText.contains(m.group(0)!.toLowerCase()));
+      final ok = inNews || (isQuake ? quakeCounts.contains(n) : (n == 0 || n == alertCount));
       if (!ok) {
         return 'says "${m.group(0)}", but the data has '
             '${isQuake ? '${quakes.length} earthquake(s)' : '$alertCount alert(s)'}';
@@ -350,10 +354,14 @@ class BriefingVerifier {
   }
 
   String? _checkAlertNames(String s, SourceFactSet facts) {
-    final events = facts.facts
-        .where((f) => f.kind == FactKind.alert)
-        .map((f) => f.displayText.toLowerCase())
-        .toList();
+    // NWS alert names, plus phrases a news story itself uses
+    // (e.g. "evacuation warnings" in a news report).
+    final events = [
+      for (final f in facts.facts)
+        if (f.kind == FactKind.alert) f.displayText.toLowerCase(),
+      for (final f in facts.facts)
+        if (f.kind == FactKind.news) f.sourceText,
+    ];
     for (final m in _alertName.allMatches(s)) {
       final prefix = m.group(1)!.toLowerCase();
       if (_genericAlertPrefix.contains(prefix)) continue;
